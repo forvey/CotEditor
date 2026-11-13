@@ -10,14 +10,14 @@ import Testing
         let document = Document()
         document.textStorage.replaceCharacters(in: NSRange(), with: source)
         let delegate = EditorTextViewController(document: document)
-        let textView = EditorTextView(textStorage: document.textStorage, lineEndingScanner: document.lineEndingScanner)
-        textView.delegate = delegate
-        textView.structuredSyntax = { "JSON" }
+        _ = delegate.view
+        let textView = delegate.textView
         let undo = try #require(document.undoManager)
         undo.groupsByEvent = false
         textView.toggleStructuredLayout(nil)
         await textView.structuredLayoutTask?.value
         #expect(textView.string.contains("\n"))
+        #expect(document.syntaxName == "JSON")
         #expect(undo.canUndo)
         undo.undo()
         #expect(textView.string == source)
@@ -31,13 +31,60 @@ import Testing
 
         let document = Document()
         document.textStorage.replaceCharacters(in: NSRange(), with: #"{"id":1}"#)
-        let textView = EditorTextView(textStorage: document.textStorage, lineEndingScanner: document.lineEndingScanner)
-        textView.structuredSyntax = { "JSON" }
+        let delegate = EditorTextViewController(document: document)
+        _ = delegate.view
+        let textView = delegate.textView
+        let originalSyntax = document.syntaxName
         textView.toggleStructuredLayout(nil)
         // The main actor cannot apply the asynchronous result until after this edit.
         document.textStorage.replaceCharacters(in: NSRange(location: 0, length: document.textStorage.length), with: "new content")
         await textView.structuredLayoutTask?.value
         #expect(textView.string == "new content")
+        #expect(document.syntaxName == originalSyntax)
+        withExtendedLifetime(delegate) { }
+    }
+
+    @Test(arguments: [("SELECT id, ${columns} FROM demo;", "SQL"), ("{}", "JSON")])
+    func formattingSelectsDetectedSyntax(source: String, syntax: String) async {
+
+        let document = Document()
+        document.textStorage.replaceCharacters(in: NSRange(), with: source)
+        let delegate = EditorTextViewController(document: document)
+        _ = delegate.view
+        delegate.textView.toggleStructuredLayout(nil)
+        await delegate.textView.structuredLayoutTask?.value
+        #expect(document.syntaxName == syntax)
+        withExtendedLifetime(delegate) { }
+    }
+
+    @Test func invalidContentKeepsCurrentSyntax() async {
+
+        let source = "SELECT ("
+        let document = Document()
+        document.textStorage.replaceCharacters(in: NSRange(), with: source)
+        let originalSyntax = document.syntaxName
+        let delegate = EditorTextViewController(document: document)
+        _ = delegate.view
+        delegate.textView.toggleStructuredLayout(nil)
+        await delegate.textView.structuredLayoutTask?.value
+        #expect(document.syntaxName == originalSyntax)
+        #expect(delegate.textView.string == source)
+        withExtendedLifetime(delegate) { }
+    }
+
+    @Test func interveningSyntaxChoiceCancelsFormatting() async {
+
+        let source = "SELECT id FROM demo;"
+        let document = Document()
+        document.textStorage.replaceCharacters(in: NSRange(), with: source)
+        let delegate = EditorTextViewController(document: document)
+        _ = delegate.view
+        delegate.textView.toggleStructuredLayout(nil)
+        document.setSyntax(name: "JSON")
+        await delegate.textView.structuredLayoutTask?.value
+        #expect(document.syntaxName == "JSON")
+        #expect(delegate.textView.string == source)
+        withExtendedLifetime(delegate) { }
     }
 
     @Test func switchingTabsPreservesViewSelectionAndUndo() throws {

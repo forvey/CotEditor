@@ -49,6 +49,7 @@ extension NotificationCenter.MessageIdentifier where Self == NotificationCenter.
 
 final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEditing {
     var structuredSyntax: (() -> String)?
+    var setStructuredSyntax: ((String) -> Void)?
     lazy var sqlCompanion = SQLCompanion(textView: self)
     var structuredLayoutTask: Task<Void, Never>?
 

@@ -134,13 +134,20 @@ extension EditorTextView {
             return
         }
         let source = NSString(string: self.string) as String
+        let syntax = self.structuredSyntax?()
         let selection = self.selectedRange()
         self.structuredLayoutTask?.cancel()
         self.structuredLayoutTask = Task { [weak self] in
             let result = await Task.detached(priority: .userInitiated) { Result { try ContentLayout.toggle(source, language: language) } }.value
-            guard !Task.isCancelled, let self, self.string == source else { return }
+            guard !Task.isCancelled, let self, self.string == source, self.structuredSyntax?() == syntax else { return }
             do {
                 let formatted = try result.get()
+                // A successful conversion also enables highlighting for content pasted as plain text.
+                let syntaxName = switch language {
+                    case .json: "JSON"
+                    case .postgresql: "SQL"
+                }
+                self.setStructuredSyntax?(syntaxName)
                 guard formatted != source else { return }
                 self.sqlCompanion.clear()
                 self.breakUndoCoalescing()

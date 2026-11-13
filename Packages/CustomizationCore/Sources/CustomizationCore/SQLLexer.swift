@@ -23,6 +23,9 @@ public struct SQLToken: Equatable, Sendable {
 }
 
 public enum SQLLexer {
+    // Keep template parameters intact in both the formatter and token-preserving compaction.
+    static let templateParameterPattern = #"\$\{[A-Za-z_][A-Za-z0-9_]*\}"#
+
     public static func tokens(in source: String) throws -> [SQLToken] {
 
         let units = Array(source.utf16)
@@ -34,6 +37,7 @@ public enum SQLLexer {
         func wordPart(_ value: UInt16) -> Bool { wordStart(value) || (48...57).contains(value) || value == 36 }
         func slice(_ start: Int, _ end: Int) -> String { string.substring(with: NSRange(location: start, length: end - start)) }
         let number = try NSRegularExpression(pattern: #"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"#)
+        let templateParameter = try NSRegularExpression(pattern: self.templateParameterPattern)
         let operators: Set<String> = ["!~*", "#>>", "->>", "::", ">=", "<=", "!=", "<>", "||", "&&", "->", "#>", "@>", "<@", "?&", "?|", "~*", "!~", ":=", "=>", "<<", ">>", ".."]
         let operatorUnits = Set("+-*/<>=~!@#%^&|`?".utf16)
         let specialOperatorUnits = Set("~!@#%^&|`?".utf16)
@@ -92,6 +96,12 @@ public enum SQLLexer {
                     }
                     guard closed else { throw ContentError.invalid("SQL 字符串或字段名引号没有闭合。") }
                     kind = quote == 34 ? .identifier : .string
+                } else if at(position) == 36 && at(position + 1) == 123 {
+                    let rest = NSRange(location: position, length: units.count - position)
+                    guard let match = templateParameter.firstMatch(in: source, options: .anchored, range: rest) else {
+                        throw ContentError.invalid("SQL 模板参数格式无效，应为 ${变量名}。")
+                    }
+                    position = NSMaxRange(match.range); kind = .word
                 } else if at(position) == 36 && (48...57).contains(at(position + 1)) {
                     position += 2
                     while (48...57).contains(at(position)) { position += 1 }

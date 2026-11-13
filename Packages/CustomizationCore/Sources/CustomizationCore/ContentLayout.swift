@@ -39,14 +39,68 @@ public enum ContentLayout {
         let options: [String: Any] = ["language": "postgresql", "tabWidth": 4, "useTabs": false,
             "keywordCase": "preserve", "dataTypeCase": "preserve", "functionCase": "preserve",
             "identifierCase": "preserve", "logicalOperatorNewline": "before", "expressionWidth": 70,
-            "linesBetweenQueries": 2, "denseOperators": false, "newlineBeforeSemicolon": false]
+            "linesBetweenQueries": 2, "denseOperators": false, "newlineBeforeSemicolon": false,
+            "paramTypes": ["custom": [["regex": SQLLexer.templateParameterPattern]]]]
         let result = context.objectForKeyedSubscript("sqlFormatter")?.invokeMethod("format", withArguments: [source, options])
         guard context.exception == nil, let output = result?.toString(), !output.isEmpty else {
             throw ContentError.invalid("SQL 无法解析，请检查语句、引号和括号。")
         }
-        let formatted = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        let formatted = try self.indentSQLJoinConditions(output.trimmingCharacters(in: .whitespacesAndNewlines))
         guard try SQLLexer.hasSameTokens(source, formatted) else { throw ContentError.invalid("排版结果改变了 SQL 内容，已取消操作。") }
         return formatted
+    }
+
+    /// The bundled formatter puts ON inline and AND alongside JOIN. Change only token gaps so
+    /// each ON condition sits below its JOIN, including conditions containing nested queries.
+    private static func indentSQLJoinConditions(_ source: String) throws -> String {
+
+        struct Scope {
+            var joinIndent: String?
+            var hasCondition = false
+        }
+        let tokens = try SQLLexer.tokens(in: source)
+        let string = source as NSString
+        let joinModifiers: Set<String> = ["left", "right", "full", "inner", "outer", "cross", "natural"]
+        let clauses: Set<String> = ["where", "having", "limit", "offset", "fetch", "window", "union", "except", "intersect", "returning", "for"]
+        var scopes = [Scope()]
+        var output = ""
+        var end = 0
+        for (index, token) in tokens.enumerated() {
+            var gap = string.substring(with: NSRange(location: end, length: token.range.location - end))
+            if token.kind == .symbol, [")", "]"].contains(token.text), scopes.count > 1 { scopes.removeLast() }
+            let depth = scopes.count - 1
+            let word = token.kind == .word ? token.text.lowercased() : ""
+            let next = index + 1 < tokens.count ? tokens[index + 1] : nil
+
+            // JOIN phrases begin a line in sql-formatter's standard layout.
+            if gap.contains(where: \.isNewline), word == "join" || joinModifiers.contains(word) {
+                var cursor = index
+                while cursor < tokens.count, tokens[cursor].kind == .word,
+                      joinModifiers.contains(tokens[cursor].text.lowercased()) { cursor += 1 }
+                if cursor < tokens.count, tokens[cursor].isWord("join") {
+                    scopes[depth] = Scope(joinIndent: String(gap.reversed().prefix(while: { $0 == " " || $0 == "\t" }).reversed()))
+                }
+            }
+            let isClause = clauses.contains(word)
+                || (["group", "order"].contains(word) && next?.isWord("by") == true)
+                || (word == "on" && next?.isWord("conflict") == true)
+            if (isClause && (index == 0 || tokens[index - 1].text != ".")) || [",", ";"].contains(token.text) {
+                scopes[depth] = Scope()
+            }
+
+            if word == "on", let indent = scopes[depth].joinIndent {
+                scopes[depth].joinIndent = nil
+                scopes[depth].hasCondition = true
+                gap = "\n" + indent
+            }
+            if gap.contains(where: \.isNewline) {
+                gap += String(repeating: "    ", count: scopes.filter(\.hasCondition).count)
+            }
+            output += gap + token.text
+            end = NSMaxRange(token.range)
+            if token.kind == .symbol, ["(", "["].contains(token.text) { scopes.append(Scope()) }
+        }
+        return output + string.substring(from: end)
     }
 
     private static func compactSQL(_ tokens: [SQLToken]) throws -> String {

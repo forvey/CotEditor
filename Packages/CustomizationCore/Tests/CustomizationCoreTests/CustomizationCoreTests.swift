@@ -33,6 +33,75 @@ import Testing
     #expect(throws: (any Error).self) { try SQLLexer.tokens(in: "SELECT $q$unfinished") }
 }
 
+@Test func sqlTemplateParametersSurviveLayoutRoundTrip() throws {
+
+    let source = "SELECT M.id, CAST(NULL AS VARCHAR) AS status, CASE WHEN M.kind = 'A' THEN R.user_id ELSE M.user_id END AS user_id, ${SystemFields} FROM demo M LEFT JOIN detail R ON R.id = M.detail_id AND R.is_deleted = FALSE WHERE M.id = $1 AND M.kind IN ('A', 'B') AND COALESCE(R.id, M.id) IS NOT NULL AND M.id = ${record_id};"
+    let formatted = try ContentLayout.toggle(source, language: .postgresql)
+    #expect(formatted.contains("\n"))
+    #expect(formatted.contains("${SystemFields}"))
+    #expect(formatted.contains("${record_id}"))
+    #expect(formatted.contains("$1"))
+    let compact = try ContentLayout.toggle(formatted, language: .postgresql)
+    #expect(!compact.contains("\n"))
+    #expect(compact.contains("${SystemFields}"))
+    #expect(compact.contains("${record_id}"))
+    #expect(try SQLLexer.hasSameTokens(source, compact))
+    #expect(try ContentLayout.toggle(compact, language: .postgresql) == formatted)
+}
+
+@Test func sqlTemplateParametersRespectQuotedContent() throws {
+
+    let source = #"SELECT '${ text }', "${ column }", $$${ dollar }$$, $tag$${ tagged }$tag$, ${field_1} /* ${ comment } */ FROM demo; -- ${ line }"#
+    let formatted = try ContentLayout.toggle(source, language: .postgresql)
+    let compact = try ContentLayout.toggle(formatted, language: .postgresql)
+    for literal in ["'${ text }'", #""${ column }""#, "$$${ dollar }$$", "$tag$${ tagged }$tag$", "/* ${ comment } */", "-- ${ line }"] {
+        #expect(formatted.contains(literal))
+        #expect(compact.contains(literal))
+    }
+    #expect(compact.contains("${field_1}"))
+    #expect(try SQLLexer.hasSameTokens(source, compact))
+    #expect(try !SQLLexer.hasSameTokens("SELECT ${field_1}", "SELECT $ { field_1 }"))
+    for source in ["SELECT ${unfinished", "SELECT\n ${}", "SELECT\n ${ outer ${inner} }"] {
+        #expect(throws: (any Error).self) { try ContentLayout.toggle(source, language: .postgresql) }
+    }
+}
+
+@Test func sqlJoinConditionsAreGroupedUnderEachJoin() throws {
+
+    let source = "SELECT M.id FROM demo M LEFT JOIN detail R ON R.id = M.id AND R.active = TRUE INNER JOIN other C ON C.id = M.id OR C.fallback = TRUE WHERE M.id = ${record_id};"
+    let formatted = try ContentLayout.toggle(source, language: .postgresql)
+    #expect(formatted == """
+        SELECT
+            M.id
+        FROM
+            demo M
+            LEFT JOIN detail R
+                ON R.id = M.id
+                AND R.active = TRUE
+            INNER JOIN other C
+                ON C.id = M.id
+                OR C.fallback = TRUE
+        WHERE
+            M.id = ${record_id};
+        """)
+    let compact = try ContentLayout.toggle(formatted, language: .postgresql)
+    #expect(try SQLLexer.hasSameTokens(source, compact))
+    #expect(try ContentLayout.toggle(compact, language: .postgresql) == formatted)
+}
+
+@Test func sqlJoinIndentationRespectsNestedQueriesAndLiterals() throws {
+
+    let source = "SELECT * FROM demo M LEFT JOIN (SELECT R.id FROM detail R LEFT JOIN other C ON C.id = R.id AND C.active = TRUE WHERE R.id > 0) X ON X.id = M.id AND EXISTS (SELECT 1 FROM flags F LEFT JOIN labels L ON L.id = F.id AND L.active = TRUE WHERE F.id = M.id) AND M.label = 'LEFT JOIN\nON keep this' /* ON unchanged */ WHERE M.id > 0;"
+    let formatted = try ContentLayout.prettySQL(source)
+    #expect(formatted.contains("            LEFT JOIN other C\n                ON C.id = R.id\n                AND C.active = TRUE\n        WHERE"))
+    #expect(formatted.contains("    ) X\n        ON X.id = M.id\n        AND EXISTS ("))
+    #expect(formatted.contains("                LEFT JOIN labels L\n                    ON L.id = F.id\n                    AND L.active = TRUE\n            WHERE"))
+    #expect(formatted.contains("'LEFT JOIN\nON keep this'"))
+    #expect(formatted.contains("/* ON unchanged */\nWHERE"))
+    #expect(try SQLLexer.hasSameTokens(source, formatted))
+    #expect(try ContentLayout.prettySQL(formatted) == formatted)
+}
+
 @Test func insertMatchingUsesUTF16AndExpressions() throws {
 
     let source = "-- 🙂\nINSERT INTO demo (\"姓名\", amount, payload) VALUES ('甲,乙', round(1.23, 1), ARRAY[1,2]), ('丙', 42, $$a;b$$); INSERT INTO demo (id) VALUES (3);"
