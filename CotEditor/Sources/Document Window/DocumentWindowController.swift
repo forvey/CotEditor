@@ -43,7 +43,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
 
-        guard self === DraftWorkspace.shared.windowController, !DraftWorkspace.shared.isTerminating else { return true }
+        guard DraftWorkspace.shared.group(for: sender) != nil, !DraftWorkspace.shared.isTerminating else { return true }
         NSApp.terminate(sender)
         return false
     }
@@ -95,8 +95,6 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     // MARK: Lifecycle
     
     required init(document: DataDocument? = nil, directoryDocument: DirectoryDocument? = nil) {
-        
-        assert(document != nil || directoryDocument != nil)
         
         self.fileDocument = document
         self.directoryDocument = directoryDocument

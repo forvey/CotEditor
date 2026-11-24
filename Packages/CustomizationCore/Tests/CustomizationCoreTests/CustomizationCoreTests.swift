@@ -141,6 +141,32 @@ import Testing
     #expect(try store.load() == second)
 }
 
+@Test func windowLayoutPreservesEachTabExactlyOnceAndReadsOldSessions() throws {
+
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = DraftStore(directory: directory)
+    let a = Draft(text: "left", title: "A")
+    let b = Draft(text: "right", title: "B")
+    let c = Draft(text: "notes", title: "C")
+    var session = DraftSession(drafts: [a, b, c], selected: b.id)
+    try store.save(session)
+    #expect(try store.load()?.windowLayout == [.init(tabs: [a.id, b.id, c.id], selected: b.id)])
+
+    let left = DraftSession.Window(tabs: [c.id, a.id], selected: c.id, frame: CGRect(x: 30, y: 40, width: 560, height: 500))
+    let right = DraftSession.Window(tabs: [b.id], selected: b.id)
+    session.windows = [left, right]
+    try store.save(session)
+    #expect(try store.load() == session)
+
+    for invalid in [[left], [left, .init(tabs: [a.id], selected: a.id)], [left, .init(tabs: [b.id], selected: a.id)]] {
+        var broken = session
+        broken.windows = invalid
+        #expect(throws: (any Error).self) { try store.save(broken) }
+        #expect(try store.load() == session)
+    }
+}
+
 @Test func favoritesArePersistentAndDeduplicated() throws {
 
     var favorites = FavoriteFiles()

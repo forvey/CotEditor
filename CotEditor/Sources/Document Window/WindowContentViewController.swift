@@ -37,14 +37,10 @@ final class WindowContentViewController: NSSplitViewController, NSToolbarItemVal
     var documentViewController: DocumentViewController?  { self.contentViewController.hostedViewController as? DocumentViewController }
     
     
-    func viewController(for document: Document) -> DocumentViewController? {
+    subscript(document: Document) -> DocumentViewController? {
 
-        self.contentViewController.viewController(for: document)
-    }
-
-    func forget(_ document: Document) {
-
-        self.contentViewController.forget(document)
+        get { self.contentViewController[document] }
+        set { self.contentViewController[document] = newValue }
     }
 
     // MARK: Private Properties
@@ -66,8 +62,6 @@ final class WindowContentViewController: NSSplitViewController, NSToolbarItemVal
     // MARK: Split View Controller Methods
     
     init(document: DataDocument?, directoryDocument: DirectoryDocument?) {
-        
-        assert(document != nil || directoryDocument != nil)
         
         self.document = document
         self.directoryDocument = directoryDocument

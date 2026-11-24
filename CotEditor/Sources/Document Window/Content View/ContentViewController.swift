@@ -66,14 +66,10 @@ final class ContentViewController: NSViewController {
     }
     
     
-    func viewController(for document: Document) -> DocumentViewController? {
+    subscript(document: Document) -> DocumentViewController? {
 
-        self.documentViews[ObjectIdentifier(document)] as? DocumentViewController
-    }
-
-    func forget(_ document: Document) {
-
-        self.documentViews.removeValue(forKey: ObjectIdentifier(document))
+        get { self.documentViews[ObjectIdentifier(document)] as? DocumentViewController }
+        set { self.documentViews[ObjectIdentifier(document)] = newValue }
     }
 
     // MARK: Private Methods

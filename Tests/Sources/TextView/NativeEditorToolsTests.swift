@@ -108,4 +108,31 @@ import Testing
         undo.undo()
         #expect(restored.string == "first")
     }
+
+    @Test func transferringAnInactiveTabKeepsItsEditorAndUndoHistory() throws {
+
+        let document = Document()
+        let source = ContentViewController(document: document)
+        let destination = ContentViewController(document: Document())
+        _ = source.view
+        _ = destination.view
+        let editor = try #require(source[document])
+        let textView = try #require(editor.focusedTextView)
+        let undo = try #require(document.undoManager)
+        undo.groupsByEvent = false
+        undo.beginUndoGrouping()
+        textView.replace(with: "comparison", range: NSRange(), selectedRange: NSRange(location: 2, length: 3))
+        undo.endUndoGrouping()
+
+        source.document = Document()
+        source[document] = nil
+        destination[document] = editor
+        destination.document = document
+        #expect(source[document] == nil)
+        #expect(destination.hostedViewController === editor)
+        #expect(editor.focusedTextView === textView)
+        #expect(textView.selectedRange() == NSRange(location: 2, length: 3))
+        undo.undo()
+        #expect(textView.string.isEmpty)
+    }
 }

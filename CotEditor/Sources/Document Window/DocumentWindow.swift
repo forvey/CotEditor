@@ -104,16 +104,20 @@ final class DocumentWindow: NSWindow {
     
     override func performClose(_ sender: Any?) {
 
+        guard let group = DraftWorkspace.shared.group(for: self) else { return super.performClose(sender) }
         if let button = sender as? NSButton, button === self.standardWindowButton(.closeButton) {
             NSApp.terminate(sender)
         } else {
-            DraftWorkspace.shared.closeTab(sender)
+            group.selected?.close()
         }
     }
 
-    override func selectNextTab(_ sender: Any?) { DraftWorkspace.shared.stepTab(1) }
-    override func selectPreviousTab(_ sender: Any?) { DraftWorkspace.shared.stepTab(-1) }
-    override func moveTabToNewWindow(_ sender: Any?) { }
+    override func selectNextTab(_ sender: Any?) { DraftWorkspace.shared.group(for: self)?.stepTab(1) }
+    override func selectPreviousTab(_ sender: Any?) { DraftWorkspace.shared.group(for: self)?.stepTab(-1) }
+    override func moveTabToNewWindow(_ sender: Any?) {
+
+        if let document = DraftWorkspace.shared.group(for: self)?.selected { DraftWorkspace.shared.move(document, to: nil) }
+    }
     override func toggleTabBar(_ sender: Any?) { }
 
 
@@ -122,7 +126,10 @@ final class DocumentWindow: NSWindow {
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
         
         switch item.action {
-            case #selector(moveTabToNewWindow(_:)), #selector(toggleTabBar(_:)), #selector(toggleTabOverview(_:)):
+            case #selector(moveTabToNewWindow(_:)):
+                return (DraftWorkspace.shared.group(for: self)?.documents.count ?? 0) > 1
+
+            case #selector(toggleTabBar(_:)), #selector(toggleTabOverview(_:)):
                 return false
 
             case #selector(toggleKeepOnTop):
@@ -180,17 +187,24 @@ extension DocumentWindow {
     
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
 
-        if event.modifierFlags.intersection([.command, .option, .control, .shift]) == [.command, .option],
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if modifiers == [.command, .option],
            event.charactersIgnoringModifiers?.lowercased() == "l", let textView = self.firstResponder as? EditorTextView {
             textView.toggleStructuredLayout(nil)
+            return true
+        }
+        // AppKit also assigns this shortcut to the native tab bar.
+        if modifiers == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "t",
+           DraftWorkspace.shared.group(for: self) != nil {
+            DraftWorkspace.shared.reopenTab(self)
             return true
         }
         
         guard !super.performKeyEquivalent(with: event) else { return true }
         
-        if let shortcut = Shortcut(keyDownEvent: event), shortcut.modifiers == [.command],
+        if let group = DraftWorkspace.shared.group(for: self), let shortcut = Shortcut(keyDownEvent: event), shortcut.modifiers == [.command],
            let number = Int(shortcut.keyEquivalent), (1...9).contains(number) {
-            DraftWorkspace.shared.selectTab(at: number == 9 ? Int.max : number - 1)
+            group.selectTab(at: number == 9 ? Int.max : number - 1)
             return true
         }
 

@@ -250,7 +250,12 @@ extension NSTextView: EditorCounter.Source { }
     
     override func makeWindowControllers() {
 
-        DraftWorkspace.shared.attach(self)
+        self.makeWindowControllers(in: nil)
+    }
+
+    func makeWindowControllers(in group: WorkspaceTabGroup?) {
+
+        DraftWorkspace.shared.attach(self, to: group)
         self.applyContentToWindow()
     }
 
@@ -279,7 +284,7 @@ extension NSTextView: EditorCounter.Source { }
     override func showWindows() {
 
         DraftWorkspace.shared.select(self)
-        DraftWorkspace.shared.windowController?.showWindow(nil)
+        self.windowController?.showWindow(nil)
     }
 
 
@@ -909,7 +914,7 @@ extension NSTextView: EditorCounter.Source { }
     /// The view controller represents document.
     var viewController: DocumentViewController? {
         
-        (self.windowController?.contentViewController as? WindowContentViewController)?.viewController(for: self)
+        (self.windowController?.contentViewController as? WindowContentViewController)?[self]
     }
     
     

@@ -27,14 +27,37 @@ public struct Draft: Codable, Equatable, Sendable, Identifiable {
 }
 
 public struct DraftSession: Codable, Equatable, Sendable {
+    public struct Window: Codable, Equatable, Sendable {
+        public var tabs: [UUID]
+        public var selected: UUID
+        public var frame: CGRect?
+
+        public init(tabs: [UUID], selected: UUID, frame: CGRect? = nil) {
+
+            self.tabs = tabs
+            self.selected = selected
+            self.frame = frame
+        }
+    }
+
     public var version = 1
     public var drafts: [Draft]
     public var selected: UUID?
     public var closed: [Draft]
+    /// Sessions saved before windows could be separated have one implicit window.
+    public var windows: [Window]?
 
-    public init(drafts: [Draft], selected: UUID?, closed: [Draft] = []) {
+    public var windowLayout: [Window] {
+
+        if let windows { return windows }
+        guard let selected = self.selected ?? self.drafts.last?.id else { return [] }
+        return [Window(tabs: self.drafts.map(\.id), selected: selected)]
+    }
+
+    public init(drafts: [Draft], selected: UUID?, closed: [Draft] = [], windows: [Window]? = nil) {
 
         self.drafts = drafts; self.selected = selected; self.closed = closed
+        self.windows = windows
     }
 }
 
@@ -83,6 +106,12 @@ public struct DraftStore: Sendable {
                   $0.selection.location <= $0.text.utf16.count && $0.selection.length <= $0.text.utf16.count - $0.selection.location
               })
         else { throw ContentError.invalid("会话备份无效，已保留原备份文件。") }
+        if let windows = session.windows {
+            let tabs = windows.flatMap(\.tabs)
+            guard tabs.count == session.drafts.count, Set(tabs) == Set(session.drafts.map(\.id)),
+                  windows.allSatisfy({ $0.tabs.contains($0.selected) })
+            else { throw ContentError.invalid("会话中的窗口或页签无效，已保留原备份文件。") }
+        }
         return session
     }
 }
