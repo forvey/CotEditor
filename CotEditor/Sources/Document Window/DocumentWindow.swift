@@ -67,6 +67,7 @@ final class DocumentWindow: NSWindow {
     private var isHoveringSingleTab = false
     private var isTabChromeSyncScheduled = false
     private var didRevealSingleTabCloseButton = false
+    private weak var trackingSingleTabCloseButton: NSButton?
     
     
     // MARK: Public Methods
@@ -285,30 +286,40 @@ final class DocumentWindow: NSWindow {
                     }
                     
                 case .leftMouseDown:
-                    let clickedSingleClose = self.isSingleTab
-                        && event.locationInWindow.y >= self.contentLayoutRect.maxY - 48
-                        && self.isEventInsideSingleTabCloseButton(event)
-                    let downScreenPoint = NSEvent.mouseLocation
-                    super.sendEvent(event)
-                    if clickedSingleClose,
-                       self.isSingleTab,
-                       NSEvent.pressedMouseButtons == 0,
-                       let (_, closeButton) = self.nativeSingleTabCloseButton()
+                    if self.isSingleTab,
+                       let (_, closeButton) = self.nativeSingleTabCloseButton(),
+                       self.isPoint(event.locationInWindow, insideCloseButton: closeButton, slop: 3)
                     {
-                        let upScreenPoint = NSEvent.mouseLocation
-                        let moved = hypot(upScreenPoint.x - downScreenPoint.x, upScreenPoint.y - downScreenPoint.y)
-                        let releaseWindowPoint = self.convertPoint(fromScreen: upScreenPoint)
-                        let releaseButtonPoint = closeButton.convert(releaseWindowPoint, from: nil)
-                        if moved < 4, closeButton.bounds.contains(releaseButtonPoint) {
-                            self.closeTabOnly()
-                        }
+                        self.trackingSingleTabCloseButton = closeButton
+                        closeButton.highlight(true)
+                        return
                     }
+                    super.sendEvent(event)
                     if Self.needsPostDragChromeSync || self.isSingleTab {
                         Self.flushPostDragChromeSyncIfIdle()
                     }
                     return
                     
+                case .leftMouseDragged:
+                    if let closeButton = self.trackingSingleTabCloseButton {
+                        closeButton.highlight(self.isPoint(event.locationInWindow, insideCloseButton: closeButton, slop: 5))
+                        return
+                    }
+                    super.sendEvent(event)
+                    return
+                    
                 case .leftMouseUp:
+                    if let closeButton = self.trackingSingleTabCloseButton {
+                        self.trackingSingleTabCloseButton = nil
+                        closeButton.highlight(false)
+                        if self.isSingleTab, self.isPoint(event.locationInWindow, insideCloseButton: closeButton, slop: 5) {
+                            self.closeTabOnly()
+                        }
+                        if Self.needsPostDragChromeSync || self.isSingleTab {
+                            Self.flushPostDragChromeSyncIfIdle()
+                        }
+                        return
+                    }
                     super.sendEvent(event)
                     if Self.needsPostDragChromeSync || self.isSingleTab {
                         Self.flushPostDragChromeSyncIfIdle()
@@ -324,14 +335,11 @@ final class DocumentWindow: NSWindow {
     }
     
     
-    private func isEventInsideSingleTabCloseButton(_ event: NSEvent) -> Bool {
+    private func isPoint(_ windowPoint: NSPoint, insideCloseButton closeButton: NSButton, slop: CGFloat) -> Bool {
         
-        guard
-            let (_, closeButton) = self.nativeSingleTabCloseButton(),
-            let themeFrame = self.contentView?.superview,
-            let hitView = themeFrame.hitTest(event.locationInWindow)
-        else { return false }
-        return hitView === closeButton || hitView.isDescendant(of: closeButton)
+        guard closeButton.window === self else { return false }
+        let localPoint = closeButton.convert(windowPoint, from: nil)
+        return closeButton.bounds.insetBy(dx: -slop, dy: -slop).contains(localPoint)
     }
     
     

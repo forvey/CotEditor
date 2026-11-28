@@ -392,5 +392,53 @@ import Testing
         firstWindow.syncSingleTabCloseButton()
         let restoredNativeClose = try #require(firstWindow.nativeSingleTabCloseButton())
         #expect(restoredNativeClose.closeButton.alphaValue >= 0.7)
+
+        // Clicking the native left close button on a detached single-tab window closes only that window.
+        let detached = Document()
+        detached.makeWindowControllers()
+        defer { detached.close() }
+        let detachedWindow = try #require(detached.windowController?.window as? DocumentWindow)
+        detachedWindow.orderFront(nil)
+        if (detachedWindow.tabGroup?.windows.count ?? 1) > 1 {
+            detachedWindow.moveTabToNewWindow(nil)
+        }
+        detachedWindow.ensureTabBarVisible()
+        try await Task.sleep(for: .milliseconds(100))
+        detachedWindow.syncSingleTabCloseButton()
+        #expect((detachedWindow.tabGroup?.windows.count ?? 1) == 1)
+
+        let detachedClose = try #require(detachedWindow.nativeSingleTabCloseButton())
+        let clickPoint = detachedClose.closeButton.convert(
+            NSPoint(x: detachedClose.closeButton.bounds.midX, y: detachedClose.closeButton.bounds.midY),
+            to: nil
+        )
+        let downEvent = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown,
+            location: clickPoint,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: detachedWindow.windowNumber,
+            context: nil,
+            eventNumber: 1,
+            clickCount: 1,
+            pressure: 1
+        ))
+        let upEvent = try #require(NSEvent.mouseEvent(
+            with: .leftMouseUp,
+            location: clickPoint,
+            modifierFlags: [],
+            timestamp: 0.05,
+            windowNumber: detachedWindow.windowNumber,
+            context: nil,
+            eventNumber: 2,
+            clickCount: 1,
+            pressure: 0
+        ))
+        detachedWindow.sendEvent(downEvent)
+        detachedWindow.sendEvent(upEvent)
+
+        #expect(!DraftWorkspace.shared.isTerminating)
+        #expect(!detachedWindow.isVisible)
+        #expect(firstWindow.isVisible)
     }
 }
