@@ -417,7 +417,9 @@ import LineEnding
 
             if groupFirstWindow == nil {
                 groupFirstWindow = window
-                if let frame = layout.frame {
+                if var frame = layout.frame {
+                    if frame.size.width < 320 { frame.size.width = 640 }
+                    if frame.size.height < 200 { frame.size.height = 720 }
                     window.setFrame(frame, display: false)
                 }
                 document.showWindows()

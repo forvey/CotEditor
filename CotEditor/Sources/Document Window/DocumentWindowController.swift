@@ -115,6 +115,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         window.animationBehavior = .documentWindow
         window.setFrameAutosaveName(self.windowAutosaveName)
         window.setFrameUsingName(self.windowAutosaveName)
+        if window.frame.width < 320 || window.frame.height < 200 {
+            var repaired = window.frame
+            repaired.size.width = max(repaired.size.width, 640)
+            repaired.size.height = max(repaired.size.height, 720)
+            window.setFrame(repaired, display: false)
+        }
         
         if self.isDirectoryDocument {
             window.tabbingMode = .disallowed

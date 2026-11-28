@@ -107,14 +107,6 @@ final class WindowContentViewController: NSSplitViewController, NSToolbarItemVal
         
         let contentViewController = ContentViewController(document: self.document)
         self.contentViewItem = NSSplitViewItem(viewController: contentViewController)
-        let bannerController = NSSplitViewItemAccessoryViewController()
-        bannerController.view = NSHostingView(rootView: DetachedDraftBanner(model: self.detachedDraftBannerModel))
-        bannerController.isHidden = true
-        if #unavailable(macOS 27) {
-            bannerController.automaticallyAppliesContentInsets = false
-        }
-        self.contentViewItem.addTopAlignedAccessoryViewController(bannerController)
-        self.detachedDraftBannerController = bannerController
         let statusBarController = NSSplitViewItemAccessoryViewController()
         statusBarController.view = NSHostingView(rootView: StatusBar(model: self.statusBarModel))
         statusBarController.isHidden = !UserDefaults.standard[.showStatusBar]
@@ -481,19 +473,42 @@ final class WindowContentViewController: NSSplitViewController, NSToolbarItemVal
             let notice = document.detachedDraftNotice
             self.detachedDraftBannerModel.document = document
             self.detachedDraftBannerModel.notice = notice
-            self.detachedDraftBannerController?.isHidden = (notice == nil)
+            self.updateDetachedDraftBannerVisibility(visible: notice != nil)
             self.detachedDraftNoticeObserver = Task { [weak self, document] in
                 for await notice in Observations({ document.detachedDraftNotice }) {
                     guard let self else { return }
                     self.detachedDraftBannerModel.notice = notice
-                    self.detachedDraftBannerController?.isHidden = (notice == nil)
+                    self.updateDetachedDraftBannerVisibility(visible: notice != nil)
                 }
             }
         } else {
             self.detachedDraftBannerModel.document = nil
             self.detachedDraftBannerModel.notice = nil
-            self.detachedDraftBannerController?.isHidden = true
+            self.updateDetachedDraftBannerVisibility(visible: false)
             self.detachedDraftNoticeObserver = nil
+        }
+    }
+    
+    
+    /// Dynamically attaches or removes the top banner accessory so empty views never constrain window width.
+    private func updateDetachedDraftBannerVisibility(visible: Bool) {
+        
+        if visible {
+            guard self.detachedDraftBannerController == nil else { return }
+            let bannerHost = NSHostingView(rootView: DetachedDraftBanner(model: self.detachedDraftBannerModel))
+            bannerHost.sizingOptions = .intrinsicContentSize
+            let bannerController = NSSplitViewItemAccessoryViewController()
+            bannerController.view = bannerHost
+            if #unavailable(macOS 27) {
+                bannerController.automaticallyAppliesContentInsets = false
+            }
+            self.contentViewItem.addTopAlignedAccessoryViewController(bannerController)
+            self.detachedDraftBannerController = bannerController
+        } else if let controller = self.detachedDraftBannerController {
+            if let index = self.contentViewItem.topAlignedAccessoryViewControllers.firstIndex(of: controller) {
+                self.contentViewItem.removeTopAlignedAccessoryViewController(at: index)
+            }
+            self.detachedDraftBannerController = nil
         }
     }
 }
@@ -551,6 +566,7 @@ private struct DetachedDraftBanner: View {
                 .background(.bar)
                 Divider()
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

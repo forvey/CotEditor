@@ -324,4 +324,34 @@ import Testing
             }
         }
     }
+
+    @Test func documentWindowCanResizeFreelyWithAndWithoutDetachedBanner() async throws {
+
+        let document = Document()
+        document.makeWindowControllers()
+        defer { document.close() }
+
+        let window = try #require(document.windowController?.window as? DocumentWindow)
+        window.orderFront(nil)
+        window.layoutIfNeeded()
+        window.setFrame(NSRect(x: 120, y: 120, width: 880, height: 640), display: true)
+        #expect(window.frame.width == 880)
+
+        document.detachedDraftNotice = Document.DetachedDraftNotice(
+            originalURL: URL(fileURLWithPath: "/tmp/example.sql"),
+            reason: .externallyModified
+        )
+        try await Task.sleep(for: .milliseconds(50))
+        window.layoutIfNeeded()
+        window.setFrame(NSRect(x: 120, y: 120, width: 960, height: 640), display: true)
+        #expect(window.frame.width == 960)
+        window.setFrame(NSRect(x: 120, y: 120, width: 520, height: 640), display: true)
+        #expect(window.frame.width == 520)
+
+        document.detachedDraftNotice = nil
+        try await Task.sleep(for: .milliseconds(50))
+        window.layoutIfNeeded()
+        window.setFrame(NSRect(x: 120, y: 120, width: 820, height: 640), display: true)
+        #expect(window.frame.width == 820)
+    }
 }
