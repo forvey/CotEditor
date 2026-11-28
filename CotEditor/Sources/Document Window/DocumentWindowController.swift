@@ -43,9 +43,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
 
-        guard DraftWorkspace.shared.group(for: sender) != nil, !DraftWorkspace.shared.isTerminating else { return true }
-        NSApp.terminate(sender)
-        return false
+        guard !self.isDirectoryDocument, !DraftWorkspace.shared.isTerminating else { return true }
+        guard let document = self.fileDocument as? Document else { return true }
+        return DraftWorkspace.shared.prepareToClose(document)
     }
     
     // MARK: Public Properties
@@ -89,12 +89,16 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     private var documentSyntaxObserver: Task<Void, Never>?
     private var syntaxNamesObserver: Task<Void, Never>?
     private var syntaxDefaultsObserver: AnyCancellable?
+    private var tabGroupObserver: AnyCancellable?
+    private var tabGroupStateObservers: Set<AnyCancellable> = []
     private weak var syntaxPopUpButton: NSPopUpButton?
     
     
     // MARK: Lifecycle
     
     required init(document: DataDocument? = nil, directoryDocument: DirectoryDocument? = nil) {
+        
+        assert(document != nil || directoryDocument != nil)
         
         self.fileDocument = document
         self.directoryDocument = directoryDocument
@@ -114,6 +118,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         
         if self.isDirectoryDocument {
             window.tabbingMode = .disallowed
+        } else {
+            window.tabbingMode = .preferred
+            window.tabbingIdentifier = "Document"
+            window.isRestorable = false
         }
         
         // set window size
@@ -178,6 +186,25 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             NotificationCenter.default.addObserver(for: NSDocument.DidChangeFileURLMessage.self) { [weak self] _ in self?.invalidateUniqueDirectory() },
             NotificationCenter.default.addObserver(for: NSDocument.DidMakeWindowMessage.self) { [weak self] _ in self?.invalidateUniqueDirectory() },
         ]
+        
+        if !self.isDirectoryDocument {
+            self.ensureRedCloseButtonAction()
+            self.tabGroupObserver = window.publisher(for: \.tabGroup, options: .initial)
+                .sink { [weak self] tabGroup in
+                    self?.observeTabGroup(tabGroup)
+                }
+        }
+    }
+    
+    
+    override func showWindow(_ sender: Any?) {
+        
+        super.showWindow(sender)
+        
+        if !self.isDirectoryDocument {
+            (self.window as? DocumentWindow)?.ensureTabBarVisible()
+            self.ensureRedCloseButtonAction()
+        }
     }
     
     
@@ -268,12 +295,28 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     func windowDidResize(_ notification: Notification) {
         
         self.saveWindowFrame()
+        if !self.isDirectoryDocument {
+            DraftWorkspace.shared.scheduleLayoutSave()
+        }
     }
     
     
     func windowDidMove(_ notification: Notification) {
         
         self.saveWindowFrame()
+        if !self.isDirectoryDocument {
+            DraftWorkspace.shared.scheduleLayoutSave()
+        }
+    }
+    
+    
+    func windowDidBecomeMain(_ notification: Notification) {
+        
+        guard !self.isDirectoryDocument else { return }
+        
+        (self.window as? DocumentWindow)?.ensureTabBarVisible()
+        self.ensureRedCloseButtonAction()
+        DraftWorkspace.shared.scheduleLayoutSave()
     }
     
     
@@ -311,6 +354,15 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     func windowWillExitFullScreen(_ notification: Notification) {
         
         self.restoreWindowOpacity()
+    }
+    
+    
+    func windowDidExitFullScreen(_ notification: Notification) {
+        
+        guard !self.isDirectoryDocument else { return }
+        
+        (self.window as? DocumentWindow)?.ensureTabBarVisible()
+        self.ensureRedCloseButtonAction()
     }
     
     
@@ -388,6 +440,51 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     private func restoreWindowOpacity() {
         
         (self.window as? DocumentWindow)?.applyBackgroundOpacity()
+    }
+    
+    
+    /// Ensures native tab chrome and the red close button quit action remain wired.
+    func ensureWindowChromeConsistent() {
+
+        (self.window as? DocumentWindow)?.ensureTabBarVisible()
+        self.ensureRedCloseButtonAction()
+    }
+
+
+    /// Ensures clicking the red close widget backs up the workspace and quits the app.
+    private func ensureRedCloseButtonAction() {
+        
+        guard
+            let window = self.window as? DocumentWindow,
+            let closeButton = window.standardWindowButton(.closeButton)
+        else { return }
+        
+        closeButton.target = window
+        closeButton.action = #selector(DocumentWindow.closeWindowButtonClicked(_:))
+    }
+    
+    
+    /// Observes native tab group reordering, merging, detachment, and selection changes.
+    private func observeTabGroup(_ tabGroup: NSWindowTabGroup?) {
+        
+        self.tabGroupStateObservers.removeAll()
+        guard let tabGroup else { return }
+        
+        self.tabGroupStateObservers = [
+            tabGroup.publisher(for: \.windows, options: .new)
+                .sink { [weak self] _ in
+                    guard let self else { return }
+                    (self.window as? DocumentWindow)?.ensureTabBarVisible()
+                    self.ensureRedCloseButtonAction()
+                    DraftWorkspace.shared.scheduleLayoutSave()
+                },
+            tabGroup.publisher(for: \.selectedWindow, options: .new)
+                .sink { [weak self] _ in
+                    guard let self else { return }
+                    (self.window as? DocumentWindow)?.ensureTabBarVisible()
+                    DraftWorkspace.shared.scheduleLayoutSave()
+                },
+        ]
     }
     
     

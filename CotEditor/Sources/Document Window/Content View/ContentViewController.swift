@@ -33,7 +33,6 @@ final class ContentViewController: NSViewController {
     var document: DataDocument?  { didSet { self.updateDocument(from: oldValue) } }
     
     private(set) var hostedViewController: NSViewController
-    private var documentViews: [ObjectIdentifier: NSViewController] = [:]
     
     
     // MARK: Lifecycle
@@ -45,7 +44,6 @@ final class ContentViewController: NSViewController {
         
         super.init(nibName: nil, bundle: nil)
         
-        if let document { self.documentViews[ObjectIdentifier(document)] = self.hostedViewController }
         self.addChild(self.hostedViewController)
     }
     
@@ -66,12 +64,6 @@ final class ContentViewController: NSViewController {
     }
     
     
-    subscript(document: Document) -> DocumentViewController? {
-
-        get { self.documentViews[ObjectIdentifier(document)] as? DocumentViewController }
-        set { self.documentViews[ObjectIdentifier(document)] = newValue }
-    }
-
     // MARK: Private Methods
     
     /// Updates the hosted view controller when the document changes.
@@ -86,14 +78,7 @@ final class ContentViewController: NSViewController {
         self.hostedViewController.viewIfLoaded?.removeFromSuperview()
         self.hostedViewController.removeFromParent()
         
-        if let document = self.document {
-            let key = ObjectIdentifier(document)
-            let controller = self.documentViews[key] ?? Self.viewController(document: document)
-            self.documentViews[key] = controller
-            self.hostedViewController = controller
-        } else {
-            self.hostedViewController = Self.viewController(document: nil)
-        }
+        self.hostedViewController = Self.viewController(document: self.document)
         self.addChild(self.hostedViewController)
         self.viewIfLoaded?.embedSubview(self.hostedViewController.view)
     }

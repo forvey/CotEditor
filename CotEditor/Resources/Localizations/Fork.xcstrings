@@ -187,6 +187,193 @@
           }
         }
       }
+    },
+    "Close Other Tabs": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭其他页签"
+          }
+        }
+      }
+    },
+    "Close Tabs to the Right": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭右侧页签"
+          }
+        }
+      }
+    },
+    "Move Tab to New Window": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将页签移到新窗口"
+          }
+        }
+      }
+    },
+    "Copy Path": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制路径"
+          }
+        }
+      }
+    },
+    "Show in Finder": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在访达中显示"
+          }
+        }
+      }
+    },
+    "Open Original": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开原文件"
+          }
+        }
+      }
+    },
+    "Save As…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "存储为…"
+          }
+        }
+      }
+    },
+    "Dismiss": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "忽略"
+          }
+        }
+      }
+    },
+    "“%@” was modified on disk. Unsaved changes were restored as an independent draft.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@”已在磁盘上被外部修改，未保存的更改已作为独立草稿恢复。"
+          }
+        }
+      }
+    },
+    "“%@” could not be accessed. Unsaved changes were restored as an independent draft.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法访问“%@”，未保存的更改已作为独立草稿恢复。"
+          }
+        }
+      }
+    },
+    "“%@” is already open in another tab. Unsaved changes were restored as an independent draft.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@”已在另一个页签打开，未保存的更改已作为独立草稿恢复。"
+          }
+        }
+      }
+    },
+    "(missing value for “%@”)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "（缺少“%@”对应的值）"
+          }
+        }
+      }
+    },
+    "[cols %lld / vals %lld]": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[%lld 列 / %lld 值]"
+          }
+        }
+      }
+    },
+    "(extra value #%lld; only %lld columns declared)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "（第 %lld 个多余的值；仅声明了 %lld 列）"
+          }
+        }
+      }
+    },
+    "⚠ Column count (%lld) differs from value count (%lld).": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⚠ 列数（%lld）与值数（%lld）不一致。"
+          }
+        }
+      }
+    },
+    "Missing values for: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缺少对应值的列：%@"
+          }
+        }
+      }
+    },
+    "Extra unmapped values: %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多出的未映射值：%lld 个"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

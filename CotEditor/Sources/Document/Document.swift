@@ -45,6 +45,18 @@ extension NSTextView: EditorCounter.Source { }
 
 @Observable class Document: DataDocument, AdditionalDocumentPreparing, EncodingChanging {
     
+    struct DetachedDraftNotice: Equatable, Sendable {
+        enum Reason: Equatable, Sendable {
+            case externallyModified
+            case fileUnavailable
+            case alreadyOpen
+        }
+
+        let originalURL: URL
+        let reason: Reason
+    }
+    
+    
     // MARK: Notification Messages
     
     struct DidUpdateChangeMessage: NotificationCenter.MainActorMessage {
@@ -73,6 +85,7 @@ extension NSTextView: EditorCounter.Source { }
     @objc var isEditable = true  { didSet { self.invalidateRestorableState() } }  // @objc for AppleScript support
     var isTransient = false  // untitled & empty document that was created automatically
     var workspaceDraftName: String?
+    var detachedDraftNotice: DetachedDraftNotice?
     
     nonisolated var isVerticalText: Bool {
         
@@ -124,6 +137,7 @@ extension NSTextView: EditorCounter.Source { }
     private var syntaxUpdateObserver: NotificationCenter.ObservationToken?
     private var textStorageObserver: AnyCancellable?
     private var defaultObservers: Set<AnyCancellable> = []
+    private var isClosing = false
     
     
     // MARK: Lifecycle
@@ -249,13 +263,28 @@ extension NSTextView: EditorCounter.Source { }
     
     
     override func makeWindowControllers() {
-
-        self.makeWindowControllers(in: nil)
-    }
-
-    func makeWindowControllers(in group: WorkspaceTabGroup?) {
-
-        DraftWorkspace.shared.attach(self, to: group)
+        
+        // -> The window controller already exists either when:
+        //   - The window of a transient document was reused.
+        //   - The document is a member of a DirectoryDocument.
+        if self.windowController == nil {
+            let windowController = DocumentWindowController(document: self)
+            self.addWindowController(windowController)
+            
+            // avoid showing "edited" indicator in the close button when the content is empty
+            if !Self.autosavesInPlace {
+                self.textStorageObserver = NotificationCenter.default
+                    .publisher(for: NSTextStorage.didProcessEditingNotification, object: self.textStorage)
+                    .map { $0.object as! NSTextStorage }
+                    .map(\.string.isEmpty)
+                    .removeDuplicates()
+                    .assign(to: \.isWhitePaper, on: windowController)
+            }
+            
+            DraftWorkspace.shared.register(self)
+            NotificationCenter.default.post(DidMakeWindowMessage(), subject: self)
+        }
+        
         self.applyContentToWindow()
     }
 
@@ -282,9 +311,12 @@ extension NSTextView: EditorCounter.Source { }
     
     
     override func showWindows() {
-
-        DraftWorkspace.shared.select(self)
-        self.windowController?.showWindow(nil)
+        
+        if !DraftWorkspace.shared.isRestoring {
+            DraftWorkspace.shared.attachWindowToActiveTabGroupIfNeeded(self.windowController?.window)
+        }
+        super.showWindows()
+        (self.windowController?.window as? DocumentWindow)?.ensureTabBarVisible()
     }
 
 
@@ -601,21 +633,22 @@ extension NSTextView: EditorCounter.Source { }
     
     override func canClose(withDelegate delegate: Any, shouldClose shouldCloseSelector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
 
-        do {
-            try DraftWorkspace.shared.save()
-            DelegateContext(delegate: delegate, selector: shouldCloseSelector, contextInfo: contextInfo).perform(from: self, flag: true)
-        } catch {
-            self.presentError(error)
-            DelegateContext(delegate: delegate, selector: shouldCloseSelector, contextInfo: contextInfo).perform(from: self, flag: false)
-        }
+        DelegateContext(delegate: delegate, selector: shouldCloseSelector, contextInfo: contextInfo).perform(from: self, flag: true)
     }
 
 
     override func close() {
 
-        guard DraftWorkspace.shared.prepareToClose(self) else { return }
+        guard !self.isClosing else { return }
+        self.isClosing = true
+
+        if DraftWorkspace.shared.isTracking(self), !DraftWorkspace.shared.isTerminating {
+            _ = DraftWorkspace.shared.prepareToClose(self)
+        }
         
         super.close()
+        
+        DraftWorkspace.shared.didClose(self)
         
         self.syntaxUpdateObserver = nil
         self.textStorageObserver?.cancel()
@@ -914,7 +947,7 @@ extension NSTextView: EditorCounter.Source { }
     /// The view controller represents document.
     var viewController: DocumentViewController? {
         
-        (self.windowController?.contentViewController as? WindowContentViewController)?[self]
+        (self.windowController?.contentViewController as? WindowContentViewController)?.documentViewController
     }
     
     

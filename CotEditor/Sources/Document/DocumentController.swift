@@ -92,11 +92,14 @@ protocol AdditionalDocumentPreparing: NSDocument {
     override func reviewUnsavedDocuments(withAlertTitle title: String?, cancellable: Bool, delegate: Any?, didReviewAllSelector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
 
         let ready = DraftWorkspace.shared.prepareToTerminate()
+        if !ready {
+            DraftWorkspace.shared.cancelTermination()
+        }
         DelegateContext(delegate: delegate, selector: didReviewAllSelector, contextInfo: contextInfo).perform(from: self, flag: ready)
     }
 
 
-    override var currentDocument: NSDocument? { DraftWorkspace.shared.selected ?? super.currentDocument }
+    override var currentDocument: NSDocument? { super.currentDocument }
 
 
     // MARK: Document Controller Methods
@@ -283,10 +286,6 @@ protocol AdditionalDocumentPreparing: NSDocument {
     
     
     override func closeAllDocuments(withDelegate delegate: Any?, didCloseAllSelector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
-        
-        guard (NSApp.delegate as? AppDelegate)?.needsRelaunch == true else {
-            return super.closeAllDocuments(withDelegate: delegate, didCloseAllSelector: didCloseAllSelector, contextInfo: contextInfo)
-        }
         
         let context = DelegateContext(delegate: delegate, selector: didCloseAllSelector, contextInfo: contextInfo)
         
@@ -506,9 +505,9 @@ protocol AdditionalDocumentPreparing: NSDocument {
     ///   - contextInfo: The context info.
     @objc private func documentController(_ documentController: NSDocumentController, didCloseAll: Bool, contextInfo: UnsafeMutableRawPointer) {
         
-        // cancel relaunching
         if !didCloseAll {
             (NSApp.delegate as? AppDelegate)?.needsRelaunch = false
+            DraftWorkspace.shared.cancelTermination()
         }
         
         // manually invoke the original delegate method

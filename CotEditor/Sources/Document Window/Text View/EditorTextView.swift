@@ -32,6 +32,7 @@ import LineEnding
 import SyntaxFormat
 import StringUtils
 import TextEditing
+import CustomizationCore
 
 private extension NSAttributedString.Key {
     
@@ -464,7 +465,7 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
         // A double-click is identified by the event, even when the pointer moves
         // slightly while AppKit selects the word.
         if event.clickCount == 2 {
-            self.sqlCompanion.doubleClick(at: self.characterIndexForInsertion(at: self.mouseDownPoint))
+            self.sqlCompanion.doubleClick(at: self.characterIndexForSQLCompanion(at: self.mouseDownPoint))
         }
     }
     
@@ -1091,6 +1092,22 @@ final class EditorTextView: NSTextView, CurrentLineHighlighting, MultiCursorEdit
         {
             return true
         }
+        
+        let currentSyntax = self.structuredSyntax?() ?? SyntaxName.none
+        let isPlainText = currentSyntax.isEmpty || currentSyntax == SyntaxName.none
+        let wasEmptyPlainText = self.string.isEmpty && isPlainText
+        
+        let handled = self.performReadSelection(from: pboard, type: type)
+        
+        if handled, wasEmptyPlainText, !self.string.isEmpty, pboard.name == .general || pboard.name == .drag {
+            self.sniffAndApplyStructuredSyntaxIfNeeded()
+        }
+        
+        return handled
+    }
+    
+    
+    private func performReadSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         
         // paste a single string to all insertion points
         if pboard.name == .general,

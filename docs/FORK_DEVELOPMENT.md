@@ -1,6 +1,6 @@
 # Forvey CotEditor 开发交接
 
-最近更新于 2026-11-23。2026-10-17 的交接基线为本仓库的五次功能提交，最后一笔为 `af1640e`。之后的行为调整与验证记录见对应章节。
+最近更新于 2026-11-27。2026-10-17 的交接基线为本仓库的五次功能提交，最后一笔为 `af1640e`。之后的行为调整与验证记录见对应章节。
 
 ## 项目身份与工作位置
 
@@ -22,24 +22,25 @@
 
 | 功能 | 现有行为 | 主要入口 |
 | --- | --- | --- |
-| JSON / SQL 格式化与压缩 | `⌥⌘L` 切换，作用于全文，成功后自动选中对应语法并高亮；SQL 为 PostgreSQL，保留大小写 | `ContentLayout.swift`、`JSONLayout.swift`、`SQLCompanion.swift` |
-| INSERT 对应提示 | 双击列名显示对应值；双击值显示列名；原文对应位置高亮；单击或编辑清除 | `SQLInsert.swift`、`SQLLexer.swift`、`SQLCompanion.swift`、`EditorTextView.swift` |
+| JSON / SQL 格式化与压缩 | `⌥⌘L` 先规范美化、已规范时再压缩；支持选区格式化与按 token 保持光标；空白纯文本粘贴 2–4 KB $O(1)$ 前缀嗅探切换高亮；`SQLFormatterEngine` actor 复用 `JSContext`；修复 `compactSQL` 在 `.`/`::`/`func(`/数组周围间距 | `ContentLayout.swift`、`JSONLayout.swift`、`SQLLexer.swift`、`SQLCompanion.swift`、`EditorTextView.swift` |
+| INSERT 对应提示 | 仅 SQL 或前缀含 `INSERT` 的纯文本双击触发；基于 glyph 命中修复单字符偏右双击；列/值数不等时对齐前 `min` 项并标出缺失/多出列 | `SQLInsert.swift`、`SQLLexer.swift`、`SQLCompanion.swift`、`EditorTextView.swift` |
 | 气泡内容自适应 | 短内容使用较小气泡，长内容换行或滚动；上限 500 × 260 点，窄窗口继续限宽 | `SQLCompanion.show` |
-| 多窗口页签 | 默认在当前窗口打开和新建页签，支持拖出窗口和跨窗口合并，每个窗口的 `＋` 常驻 | `DraftWorkspace.swift`、`WorkspaceTabGroup.swift`、`DocumentWindow.swift` |
-| 页签关闭外观 | 关闭按钮在页签内部左侧，当前页签或悬停时出现 | `WorkspaceTabItem`、`WorkspaceTabStrip` |
-| 关闭与退出恢复 | 红色关闭按钮、`⌘Q` 先备份后退出；`⌘S` 才写回原文件 | `DraftWorkspace`、`DraftStore`、`Document.swift`、`DocumentWindowController.swift` |
-| 关闭页签恢复 | `⇧⌘T` 恢复最近关闭的 20 个页签 | `DraftWorkspace.prepareToClose` / `reopenTab` |
-| 文件收藏 | 文件菜单及页签右键收藏；非当前页签可直接操作；未保存草稿禁用收藏 | `ForkMenus.swift`、`FavoriteFiles.swift`、`WorkspaceTabItem.menu` |
+| 原生多窗口页签 | 切回 `NSWindowTabGroup` + 常显系统页签栏与常驻 `＋`，打开/`⌘N`/`⌘T` 尾部追加页签，支持原生拖拽与目录消歧；切换页签不重置每页 `wrapsLines` / `showsLineNumber` | `DocumentWindow.swift`、`DocumentWindowController.swift`、`DocumentViewController.swift`、`ContentViewController.swift` |
+| 页签右键与菜单 | 页签右键提供收藏、关闭、关闭其他页签、关闭右侧页签、移到新窗口、复制路径、在访达中显示；清理重复“新建标签页”与 `⇧⌘T` 菜单冲突 | `ForkMenus.swift`、`DocumentWindow.swift`、`AppDelegate.swift` |
+| 关闭与退出恢复 | 红色 `×`（经 `closeWindowButtonClicked:`/`performClose:`）与 `⌘Q` 备份全工作区后退出；取消退出正确复位 `isTerminating`；脱离草稿顶部展示轻量横幅 | `DraftWorkspace.swift`、`DraftStore.swift`、`Document.swift`、`DocumentController.swift`、`WindowContentViewController.swift` |
+| 关闭页签恢复 | `⇧⌘T` 恢复最近关闭的 20 个页签，带打开文件查重与已编辑草稿防覆盖脱离 | `DraftWorkspace.prepareToClose` / `reopenTab` |
+| 文件收藏 | 文件菜单及页签右键收藏；打开时刷新 stale 书签并将安全访问句柄交由 `DraftWorkspace` 在关闭时释放 | `ForkMenus.swift`、`FavoriteFiles.swift`、`DraftWorkspace.adoptSecurityScope` |
 | 未命名编号复用 | 选择当前空闲的最小编号，关闭后可复用，重启保持草稿名 | `DraftWorkspace.assignDraftName`、`Document.workspaceDraftName`、`Draft` |
 
 完整路径：
 
 - 核心模块：`Packages/CustomizationCore/Sources/CustomizationCore/`。
 - 原生气泡及格式化编辑入口：`CotEditor/Sources/Document Window/Text View/SQLCompanion.swift`。
-- 文本鼠标事件和高亮调用：`CotEditor/Sources/Document Window/Text View/EditorTextView.swift`。
-- 页签、草稿与生命周期：`CotEditor/Sources/Document/DraftWorkspace.swift`。
-- 每个文档的编辑视图缓存：`CotEditor/Sources/Document Window/Content View/ContentViewController.swift`，由 `WindowContentViewController.swift` 转接。
-- 菜单和收藏持久化：`CotEditor/Sources/Application/ForkMenus.swift`。
+- 文本鼠标点击、粘贴嗅探与高亮调用：`CotEditor/Sources/Document Window/Text View/EditorTextView.swift`。
+- 原生页签组、增量草稿备份与生命周期：`CotEditor/Sources/Document/DraftWorkspace.swift`。
+- 原生窗口标签桥接与红色关闭退出：`CotEditor/Sources/Document Window/DocumentWindow.swift`、`DocumentWindowController.swift`。
+- 脱离草稿提示横幅与每文档视图：`CotEditor/Sources/Document Window/WindowContentViewController.swift`、`ContentViewController.swift`、`DocumentViewController.swift`。
+- 菜单、右键页签与收藏持久化：`CotEditor/Sources/Application/ForkMenus.swift`。
 - 定制菜单本地化：`CotEditor/Resources/Localizations/Fork.xcstrings`。
 - 本地签名：`Configurations/CodeSigning.xcconfig`、`CotEditor/CotEditor-AdHoc.entitlements`。
 - Xcode 工程：`CotEditor.xcodeproj/project.xcproj`。
@@ -77,31 +78,21 @@ SQL 切换模式依据 token 之间的换行判断，忽略顶层语句分号后
 - 提示只读取文本并绘制；不替换正文、不跳转光标、不挪动选区、不使用剪贴板或模拟按键。单击、编辑、切换页签和关闭提示时清理高亮及旧查询。
 - 气泡按字体测量自然宽高，限制到可见编辑区域内；最小约 64 × 40 点，最大 500 × 260 点，内容可选择和滚动。
 
-### 编辑器窗口、页签和撤销
+### 原生页签组、增量持久化与交互优化（2026-11-27）
 
-`DraftWorkspace` 管理全部编辑器窗口和草稿。每个 `WorkspaceTabGroup` 持有一个窗口控制器、有序页签和各文档的编辑视图缓存。跨窗口移动会把同一个 `DocumentViewController` 转交目标窗口，保留正文、选区和撤销栈。只有关闭文档才会进入最近关闭记录并释放沙盒访问。
+- **原生 `NSWindowTabGroup`**：`DocumentWindowController` 设置 `tabbingMode = .preferred`、`tabbingIdentifier = "Document"`、`isRestorable = false` 并移除 `AppDelegate` 中的 `allowsAutomaticWindowTabbing = false`；`DocumentWindow` 保持 `userTabbingPreference == .always`、`ensureTabBarVisible()`、`newWindowForTab(_:)` 与 `tabContextTarget(for:)`（通过 `NSTabButton.menu(for:)` 绑定目标 `DocumentWindow`）。
+- **红色关闭钮与最后页签兜底**：通过 `closeWindowButtonClicked(_:)` 与 `performClose(_:)` 将红 `×` 绑定到 `NSApp.terminate`，保留“任意编辑器窗口点红 `×` 备份全部窗口后退出”；关闭全应用最后一页时，`DraftWorkspace.prepareToClose(documents:)` 先在原窗口接入空白 `Document` 再放行关闭。
+- **切页签不重置视图设置**：`DocumentViewController` 将 `defaultsObservers` 从 `viewWillAppear()`/`viewDidDisappear()` 移到 `viewDidLoad()`，避免 `NSWindowTabGroup` 切换激发 `initial: true` 覆盖单页签的 `wrapsLines` / `showsLineNumber`。
+- **增量草稿持久化（v2）与状态修复**：`DraftStore` 改为 `manifest.json` + `manifest.previous.json` + 脏文档独立 `drafts/<UUID>-<rev>.txt`（Clean 文件 `payloadRevision = nil`，目录 0700、文件 0600，支持旧版 v1 迁移，单元测试通过 `XCTestConfigurationFilePath` / `XCTestBundlePath` 自动隔离）；`DraftWorkspace` 使用后台 `Task.detached` + `payloadDirtyGeneration` + 单调 `saveSequence` 异步写入并缓存书签；`DocumentController` 与 `AppDelegate` 在退出取消后调用 `cancelTermination()` 复位 `isTerminating`；`reopenTab(_:)` 对已打开文件查重；恢复脱离草稿在 `WindowContentViewController` 顶部显示 `DetachedDraftBanner`；`ForkMenus` 清理重复菜单及 `⇧⌘T` 冲突并在失效时刷新 stale 书签。
 
-标题栏中的自绘页签栏固定显示 `＋`，页签等宽占栏，左侧显示关闭按钮。拖到另一窗口的页签栏时在落点插入，拖出页签栏时单独开窗，按 Esc 取消拖动。设置和查找等辅助窗口独立使用，文件面板允许一次打开多个单独文件。
-
-`⌘N` / `⌘T` 在活动窗口新建页签，`⌘数字` 选择该窗口的页签，`⌘W` 关闭当前页。点页签 × 关闭点到的页。其他窗口还有页签时，关闭或移走窗口的最后一页会关闭空窗口。关闭全应用最后一页会在原窗口创建空白页签。点任意编辑器窗口的红色关闭按钮会备份全部窗口并退出应用。
-
-### 草稿持久化与恢复
-
-- `Document.autosavesInPlace`、`autosavesDrafts` 关闭，独立保存会话，避免无提示退出时自动覆盖原文件。
-- 正文修改和页签操作触发延迟约一秒的会话保存；关闭页签和退出前必须同步保存成功。失败则保留文档、回退关闭记录或取消退出。
-- `Draft` 保存正文、稳定 UUID、文件 URL / 书签、原文件修改时间、编码与 BOM、换行符、语法、选区、修改状态和可选草稿名称。
-- 会话协议为 `version = 1`。可选的 `windows` 记录每个窗口的页签顺序、选中页和普通窗口位置。旧会话按原顺序恢复到一个窗口。读取时校验每个打开的页签恰好属于一个窗口、各窗口选中页归属、UUID 唯一性和 UTF-16 选区边界。
-- `DraftStore.save` 先验证新数据；只有旧主文件校验通过时才更新 `session.previous.json`，然后原子替换 `session.json`。目录权限 0700、文件 0600，内容未加密。
-- 加载主文件失败时读取上一份有效备份；两份均不可读时保留原文件并阻止后续覆盖，需要先备份再处理。
-- 恢复未保存改动时，只有原文件仍可访问且修改时间一致，才把改动关联到原文件。文件丢失、权限不足或外部修改时，将正文恢复为独立草稿，避免覆盖外部内容。
-- 切换页签保留内存中的撤销栈；应用重启后恢复正文和选区，不恢复撤销栈。
-
-沙盒中的典型会话位置：
+沙盒中的会话位置：
 
 ```text
 ~/Library/Containers/com.forvey.CotEditor/Data/Library/Application Support/com.forvey.CotEditor/Workspace/
-  session.json
-  session.previous.json
+  manifest.json
+  manifest.previous.json
+  drafts/
+    <UUID>-<rev>.txt
 ```
 
 ### 收藏和未命名编号
@@ -191,6 +182,11 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 安装更新前备份当前应用和真实会话；只打包 `.app` 与必要许可证，不把用户数据装进去。更新后核验路径、版本、架构、签名和基本编辑行为。个人机器上的默认文件关联需单独设置，不是仓库或安装包可携带的全局配置。
 
 ## 验证记录与后续验收
+
+2026-11-27：完成原生 `NSWindowTabGroup` 迁移、增量 `DraftStore` v2 持久化、`SQLFormatterEngine` 常驻复用及多项交互修复后验证如下：
+- `swift test --package-path Packages/CustomizationCore`：17 项测试全部通过（涵盖增量 `manifest.json`/`drafts/` 写入权限及 v1 迁移、JSON $O(N^2)$ 修复及先美化后压缩、按 token 保持光标、$O(1)$ 前缀嗅探、单字符与列/值不等的 INSERT 对齐）。
+- `xcodebuild test -scheme CotEditor`（ad-hoc 签名）：`NativeEditorToolsTests` 12 项测试（13 个用例）、`KeyBindingTests` 及其余通用测试套件均通过；其中原生 `NSWindowTabGroup` 切页与移窗保留 `wrapsLines` / `showsLineNumber`、空白纯文本粘贴嗅探、先格式化再压缩与选区格式化、单字符右侧双击与非 SQL 门控、`cancelTermination()`、`reopenTab` 查重以及 `ForkMenus` 与红 `×` 绑定均有回归测试覆盖。全量套件中仅 `RMateTests`（因定制版设置 `Document.autosavesInPlace = false`）与 `SettingFileManagingTests.loadFailedRecoverySuggestionKeepsDecodingError`（英文断言前缀与当前系统中文环境差异）失败，属于已有基线与环境约束。
+- `xcodebuild build -scheme CotEditor -configuration Release -destination 'platform=macOS,arch=arm64'`（ad-hoc 签名）构建成功，且产物 `CotEditor.app` 通过 `codesign --verify --deep --strict`；本轮未重新部署至 `/Applications/CotEditor Forvey.app`，实机鼠标拖出页签与点击红 `×` 退出重开流程尚未手工界面点测（红 `×`、`NSTabBarNewTabButton` 与 `NSTabButton.menu(for:)` 原生行为已在同机 macOS 27 上经独立 `AppKit` 探针验证）。
 
 2026-11-23 在 Apple Silicon、macOS 27.0 和 Xcode 27.2 上运行了 13 项 `CustomizationCore` 测试和 7 项 `NativeEditorToolsTests` 测试。新增用例覆盖旧会话的单窗口恢复、窗口布局读写、非法页签归属被拒绝，以及跨窗口复用编辑视图、选区和撤销栈。正式 Bundle ID 的 arm64 Release 已构建，ZIP 解包后通过签名校验，可执行文件和签名资源清单与构建产物逐字节一致。
 

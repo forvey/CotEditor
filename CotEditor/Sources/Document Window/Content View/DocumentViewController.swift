@@ -185,14 +185,8 @@ final class DocumentViewController: NSSplitViewController, ThemeChanging, NSTool
                     self.setTheme(name: themeName)
                 },
         ]
-    }
-    
-    
-    override func viewWillAppear() {
         
-        super.viewWillAppear()
-        
-        // observe user defaults
+        // observe user defaults once so switching native window tabs preserves per-tab overrides
         self.defaultsObservers = [
             UserDefaults.standard.publisher(for: .showInvisibles, initial: true)
                 .sink { [weak self] in self?.showsInvisibles = $0 },
@@ -205,14 +199,6 @@ final class DocumentViewController: NSSplitViewController, ThemeChanging, NSTool
             UserDefaults.standard.publisher(for: .showIndentGuides, initial: true)
                 .sink { [weak self] in self?.showsIndentGuides = $0 },
         ]
-    }
-    
-    
-    override func viewDidDisappear() {
-        
-        super.viewDidDisappear()
-        
-        self.defaultsObservers.removeAll()
     }
     
     

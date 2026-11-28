@@ -102,36 +102,80 @@ final class DocumentWindow: NSWindow {
     }
     
     
+    @IBAction override func newWindowForTab(_ sender: Any?) {
+        
+        self.makeKeyAndOrderFront(sender)
+        NSDocumentController.shared.newDocument(sender)
+    }
+    
+    
+    /// Ensures the native tab bar stays visible whenever this window is in a tab group.
+    func ensureTabBarVisible() {
+        
+        guard
+            self.tabbingMode != .disallowed,
+            let tabGroup = self.tabGroup,
+            !tabGroup.isTabBarVisible
+        else { return }
+        
+        super.toggleTabBar(nil)
+    }
+    
+    
+    @objc func closeWindowButtonClicked(_ sender: Any?) {
+        
+        NSApp.terminate(sender)
+    }
+    
+    
     override func performClose(_ sender: Any?) {
-
-        guard let group = DraftWorkspace.shared.group(for: self) else { return super.performClose(sender) }
-        if let button = sender as? NSButton, button === self.standardWindowButton(.closeButton) {
+        
+        if self.tabbingMode != .disallowed,
+           let button = sender as? NSView,
+           button === self.standardWindowButton(.closeButton)
+        {
             NSApp.terminate(sender)
-        } else {
-            group.selected?.close()
+            return
         }
+        super.performClose(sender)
     }
-
-    override func selectNextTab(_ sender: Any?) { DraftWorkspace.shared.group(for: self)?.stepTab(1) }
-    override func selectPreviousTab(_ sender: Any?) { DraftWorkspace.shared.group(for: self)?.stepTab(-1) }
+    
+    
     override func moveTabToNewWindow(_ sender: Any?) {
-
-        if let document = DraftWorkspace.shared.group(for: self)?.selected { DraftWorkspace.shared.move(document, to: nil) }
+        
+        super.moveTabToNewWindow(sender)
+        self.ensureTabBarVisible()
+        DraftWorkspace.shared.scheduleLayoutSave()
     }
+    
+    
     override func toggleTabBar(_ sender: Any?) { }
-
-
+    
+    
+    override func sendEvent(_ event: NSEvent) {
+        
+        let isContextClick = (event.type == .rightMouseDown)
+            || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
+        if isContextClick,
+           self.tabbingMode != .disallowed,
+           let (targetWindow, anchorView) = self.tabContextTarget(for: event)
+        {
+            let menu = ForkMenus.shared.tabMenu(for: targetWindow, in: self.tabGroup)
+            NSMenu.popUpContextMenu(menu, with: event, for: anchorView)
+            return
+        }
+        super.sendEvent(event)
+    }
+    
+    
     // MARK: Actions
     
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
         
         switch item.action {
-            case #selector(moveTabToNewWindow(_:)):
-                return (DraftWorkspace.shared.group(for: self)?.documents.count ?? 0) > 1
-
-            case #selector(toggleTabBar(_:)), #selector(toggleTabOverview(_:)):
+            case #selector(toggleTabBar(_:)):
                 return false
-
+                
             case #selector(toggleKeepOnTop):
                 (item as? any StatableItem)?.state = self.isFloating ? .on : .off
                 
@@ -158,6 +202,39 @@ final class DocumentWindow: NSWindow {
         get { self.level == .floating }
         set { self.level = newValue ? .floating : .normal }
     }
+    
+    
+    /// Resolves the tab window under a context-click in the native tab bar without calling private KVC.
+    private func tabContextTarget(for event: NSEvent) -> (DocumentWindow, NSView)? {
+        
+        guard
+            let themeFrame = self.contentView?.superview,
+            let hitView = themeFrame.hitTest(event.locationInWindow)
+        else { return nil }
+        if let contentView = self.contentView, hitView.isDescendant(of: contentView) {
+            return nil
+        }
+        
+        var insideTabButton = false
+        for ancestor in sequence(first: hitView, next: \.superview) {
+            let className = NSStringFromClass(type(of: ancestor))
+            if className.contains("NewTabButton") { return nil }
+            if className == "NSTabButton" {
+                insideTabButton = true
+                if let nativeMenu = ancestor.menu(for: event),
+                   let target = nativeMenu.items.compactMap({ $0.target as? DocumentWindow }).first
+                {
+                    return (target, hitView)
+                }
+            }
+            if ancestor === themeFrame { break }
+        }
+        
+        if insideTabButton, (self.tabGroup?.windows.count ?? 0) <= 1 {
+            return (self, hitView)
+        }
+        return nil
+    }
 }
 
 
@@ -173,41 +250,37 @@ extension DocumentWindow {
     
     override class var userTabbingPreference: NSWindow.UserTabbingPreference {
         
-        if let tabbingPreference = self.tabbingPreference {
-            return tabbingPreference
-        }
-        
-        if let tabbingPreference = NSWindow.UserTabbingPreference(rawValue: UserDefaults.standard[.windowTabbing]), tabbingPreference.rawValue >= 0 {  // -1 obeys system setting
-            return tabbingPreference
-        }
-        
-        return super.userTabbingPreference
+        self.tabbingPreference ?? .always
     }
     
     
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-
+        
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if modifiers == [.command, .option],
-           event.charactersIgnoringModifiers?.lowercased() == "l", let textView = self.firstResponder as? EditorTextView {
+           event.charactersIgnoringModifiers?.lowercased() == "l",
+           let textView = self.firstResponder as? EditorTextView
+        {
             textView.toggleStructuredLayout(nil)
             return true
         }
-        // AppKit also assigns this shortcut to the native tab bar.
-        if modifiers == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "t",
-           DraftWorkspace.shared.group(for: self) != nil {
+        if modifiers == [.command, .shift],
+           event.charactersIgnoringModifiers?.lowercased() == "t",
+           self.tabbingMode != .disallowed
+        {
             DraftWorkspace.shared.reopenTab(self)
+            return true
+        }
+        if modifiers == [.command],
+           event.charactersIgnoringModifiers?.lowercased() == "t",
+           self.tabbingMode != .disallowed
+        {
+            self.newWindowForTab(self)
             return true
         }
         
         guard !super.performKeyEquivalent(with: event) else { return true }
         
-        if let group = DraftWorkspace.shared.group(for: self), let shortcut = Shortcut(keyDownEvent: event), shortcut.modifiers == [.command],
-           let number = Int(shortcut.keyEquivalent), (1...9).contains(number) {
-            group.selectTab(at: number == 9 ? Int.max : number - 1)
-            return true
-        }
-
         // select tabbed window with `⌘-number` (`⌘9` for the last tab)
         if
             self.tabbingMode != .disallowed,

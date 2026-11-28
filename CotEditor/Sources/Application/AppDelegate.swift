@@ -128,8 +128,6 @@ extension Logger {
     // MARK: Application Delegate
     
     func applicationWillFinishLaunching(_ notification: Notification) {
-        NSWindow.allowsAutomaticWindowTabbing = false
-        
         if Document.autosavesInPlace {
             ProcessInfo.processInfo.enableSuddenTermination()
         }
@@ -171,8 +169,8 @@ extension Logger {
     func applicationDidFinishLaunching(_ notification: Notification) {
         
         RemoteEditingController.shared.start()
-        KeyBindingManager.shared.applyShortcutsToMainMenu()
         ForkMenus.shared.install()
+        KeyBindingManager.shared.applyShortcutsToMainMenu()
         
         NSApp.servicesProvider = ServicesProvider()
         NSApp.registerServicesMenuSendTypes([.fileURL], returnTypes: [])
@@ -196,7 +194,11 @@ extension Logger {
     
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
 
-        DraftWorkspace.shared.prepareToTerminate() ? .terminateNow : .terminateCancel
+        if DraftWorkspace.shared.prepareToTerminate() {
+            return .terminateNow
+        }
+        DraftWorkspace.shared.cancelTermination()
+        return .terminateCancel
     }
 
     func application(_ app: NSApplication, shouldSaveSecureApplicationState coder: NSCoder) -> Bool { false }

@@ -37,31 +37,30 @@ final class WindowContentViewController: NSSplitViewController, NSToolbarItemVal
     var documentViewController: DocumentViewController?  { self.contentViewController.hostedViewController as? DocumentViewController }
     
     
-    subscript(document: Document) -> DocumentViewController? {
-
-        get { self.contentViewController[document] }
-        set { self.contentViewController[document] = newValue }
-    }
-
     // MARK: Private Properties
     
     private let directoryDocument: DirectoryDocument?
     
     private var sidebarStateCache: Bool?
     private let statusBarModel: StatusBar.Model
+    private let detachedDraftBannerModel = DetachedDraftBanner.Model()
     
     private var sidebarViewItem: NSSplitViewItem?
     @ViewLoading private var contentViewItem: NSSplitViewItem
     @ViewLoading private var inspectorViewItem: NSSplitViewItem
+    private var detachedDraftBannerController: NSSplitViewItemAccessoryViewController?
     
     private var versionBrowserObservers: [any NSObjectProtocol] = []
     
     private var defaultsObserver: AnyCancellable?
+    private var detachedDraftNoticeObserver: Task<Void, Never>?
     
     
     // MARK: Split View Controller Methods
     
     init(document: DataDocument?, directoryDocument: DirectoryDocument?) {
+        
+        assert(document != nil || directoryDocument != nil)
         
         self.document = document
         self.directoryDocument = directoryDocument
@@ -80,6 +79,7 @@ final class WindowContentViewController: NSSplitViewController, NSToolbarItemVal
     
     isolated deinit {
         self.versionBrowserObservers.forEach(NotificationCenter.default.removeObserver)
+        self.detachedDraftNoticeObserver?.cancel()
     }
     
     
@@ -107,6 +107,14 @@ final class WindowContentViewController: NSSplitViewController, NSToolbarItemVal
         
         let contentViewController = ContentViewController(document: self.document)
         self.contentViewItem = NSSplitViewItem(viewController: contentViewController)
+        let bannerController = NSSplitViewItemAccessoryViewController()
+        bannerController.view = NSHostingView(rootView: DetachedDraftBanner(model: self.detachedDraftBannerModel))
+        bannerController.isHidden = true
+        if #unavailable(macOS 27) {
+            bannerController.automaticallyAppliesContentInsets = false
+        }
+        self.contentViewItem.addTopAlignedAccessoryViewController(bannerController)
+        self.detachedDraftBannerController = bannerController
         let statusBarController = NSSplitViewItemAccessoryViewController()
         statusBarController.view = NSHostingView(rootView: StatusBar(model: self.statusBarModel))
         statusBarController.isHidden = !UserDefaults.standard[.showStatusBar]
@@ -115,6 +123,7 @@ final class WindowContentViewController: NSSplitViewController, NSToolbarItemVal
         }
         self.contentViewItem.addBottomAlignedAccessoryViewController(statusBarController)
         self.addSplitViewItem(self.contentViewItem)
+        self.observeDetachedDraftNotice()
         
         if self.directoryDocument != nil {
             contentViewController.view.setAccessibilityElement(true)
@@ -456,9 +465,109 @@ final class WindowContentViewController: NSSplitViewController, NSToolbarItemVal
         self.contentViewController.document = self.document
         self.inspectorViewController.document = self.document
         self.statusBarModel.document = self.document
+        self.observeDetachedDraftNotice()
         
         if self.directoryDocument != nil {
             self.contentViewController.view.setAccessibilityLabel(self.document?.displayName ?? "")
+        }
+    }
+    
+    
+    /// Observes detached draft notices to toggle the non-modal top banner.
+    private func observeDetachedDraftNotice() {
+        
+        self.detachedDraftNoticeObserver?.cancel()
+        if let document = self.document as? Document {
+            let notice = document.detachedDraftNotice
+            self.detachedDraftBannerModel.document = document
+            self.detachedDraftBannerModel.notice = notice
+            self.detachedDraftBannerController?.isHidden = (notice == nil)
+            self.detachedDraftNoticeObserver = Task { [weak self, document] in
+                for await notice in Observations({ document.detachedDraftNotice }) {
+                    guard let self else { return }
+                    self.detachedDraftBannerModel.notice = notice
+                    self.detachedDraftBannerController?.isHidden = (notice == nil)
+                }
+            }
+        } else {
+            self.detachedDraftBannerModel.document = nil
+            self.detachedDraftBannerModel.notice = nil
+            self.detachedDraftBannerController?.isHidden = true
+            self.detachedDraftNoticeObserver = nil
+        }
+    }
+}
+
+
+private struct DetachedDraftBanner: View {
+    
+    @MainActor @Observable final class Model {
+        
+        weak var document: Document?
+        var notice: Document.DetachedDraftNotice?
+    }
+    
+    
+    var model: Model
+    
+    
+    var body: some View {
+        
+        if let notice = self.model.notice {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text(notice.message)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    if notice.reason != .fileUnavailable {
+                        Button(String(localized: "Open Original", table: "Fork")) {
+                            Task {
+                                do {
+                                    _ = try await NSDocumentController.shared.openDocument(withContentsOf: notice.originalURL, display: true)
+                                } catch {
+                                    NSApp.presentError(error)
+                                }
+                            }
+                        }
+                    }
+                    Button(String(localized: "Save As…", table: "Fork")) {
+                        self.model.document?.saveAs(nil)
+                    }
+                    Button {
+                        self.model.document?.detachedDraftNotice = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .buttonStyle(.borderless)
+                    .help(String(localized: "Dismiss", table: "Fork"))
+                }
+                .controlSize(.small)
+                .font(.callout)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(.bar)
+                Divider()
+            }
+        }
+    }
+}
+
+
+private extension Document.DetachedDraftNotice {
+    
+    var message: String {
+        
+        let filename = self.originalURL.lastPathComponent
+        return switch self.reason {
+            case .externallyModified:
+                String(localized: "“\(filename)” was modified on disk. Unsaved changes were restored as an independent draft.", table: "Fork")
+            case .fileUnavailable:
+                String(localized: "“\(filename)” could not be accessed. Unsaved changes were restored as an independent draft.", table: "Fork")
+            case .alreadyOpen:
+                String(localized: "“\(filename)” is already open in another tab. Unsaved changes were restored as an independent draft.", table: "Fork")
         }
     }
 }
