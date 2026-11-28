@@ -354,4 +354,39 @@ import Testing
         window.setFrame(NSRect(x: 120, y: 120, width: 820, height: 640), display: true)
         #expect(window.frame.width == 820)
     }
+
+    @Test func singleTabShowsCloseButtonAndHidesItWhenMultipleTabsExist() throws {
+
+        let first = Document()
+        first.makeWindowControllers()
+        defer { first.close() }
+
+        let firstWindow = try #require(first.windowController?.window as? DocumentWindow)
+        firstWindow.orderFront(nil)
+        firstWindow.ensureTabBarVisible()
+
+        func findCloseButton(in view: NSView?) -> NSButton? {
+            guard let view else { return nil }
+            if let button = view as? NSButton { return button }
+            for subview in view.subviews {
+                if let found = findCloseButton(in: subview) { return found }
+            }
+            return nil
+        }
+
+        let singleButton = try #require(findCloseButton(in: firstWindow.tab.accessoryView))
+        #expect(singleButton.toolTip == String(localized: "Close Tab", table: "Fork"))
+
+        let second = Document()
+        second.makeWindowControllers()
+        defer { second.close() }
+        let secondWindow = try #require(second.windowController?.window as? DocumentWindow)
+        firstWindow.addTabbedWindow(secondWindow, ordered: .above)
+
+        #expect(findCloseButton(in: firstWindow.tab.accessoryView) == nil)
+        #expect(findCloseButton(in: secondWindow.tab.accessoryView) == nil)
+
+        second.close()
+        #expect(findCloseButton(in: firstWindow.tab.accessoryView) != nil)
+    }
 }
