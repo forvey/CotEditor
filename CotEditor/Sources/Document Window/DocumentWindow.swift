@@ -24,7 +24,6 @@
 //
 
 import AppKit
-import Combine
 import Defaults
 import Shortcut
 import ControlUI
@@ -62,10 +61,12 @@ final class DocumentWindow: NSWindow {
     
     // MARK: Private Properties
     
+    private static var needsPostDragChromeSync = false
+    
     private var isPerformingTabClose = false
     private var isHoveringSingleTab = false
-    private weak var observedSingleTabCloseButton: NSButton?
-    private var singleTabCloseObservers: Set<AnyCancellable> = []
+    private var isTabChromeSyncScheduled = false
+    private var didRevealSingleTabCloseButton = false
     
     
     // MARK: Public Methods
@@ -121,7 +122,10 @@ final class DocumentWindow: NSWindow {
     /// Ensures the native tab bar stays visible whenever this window is in a tab group.
     func ensureTabBarVisible() {
         
-        guard self.tabbingMode != .disallowed else { return }
+        guard self.tabbingMode != .disallowed, NSEvent.pressedMouseButtons == 0 else {
+            Self.needsPostDragChromeSync = true
+            return
+        }
         if let tabGroup = self.tabGroup, !tabGroup.isTabBarVisible {
             super.toggleTabBar(nil)
         }
@@ -129,17 +133,59 @@ final class DocumentWindow: NSWindow {
     }
     
     
-    /// Reveals AppKit's native left-side tab close button when a window has only one tab, and hands it back to AppKit for multi-tab groups.
-    func syncSingleTabCloseButton(allowDeferredRetry: Bool = true) {
+    /// Schedules tab chrome reconciliation on the next idle run-loop tick, never mutating NSTabBar synchronously during KVO or drags.
+    func scheduleTabChromeSync() {
         
         guard self.tabbingMode != .disallowed else { return }
+        guard NSEvent.pressedMouseButtons == 0 else {
+            Self.needsPostDragChromeSync = true
+            return
+        }
+        guard !self.isTabChromeSyncScheduled else { return }
+        self.isTabChromeSyncScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.isTabChromeSyncScheduled = false
+            guard NSEvent.pressedMouseButtons == 0 else {
+                Self.needsPostDragChromeSync = true
+                return
+            }
+            self.ensureTabBarVisible()
+            (self.windowController as? DocumentWindowController)?.ensureRedCloseButtonAction()
+        }
+    }
+    
+    
+    /// Flushes deferred tab chrome sync across all editor windows once mouse tracking / tab dragging completes.
+    private static func flushPostDragChromeSyncIfIdle() {
+        
+        guard NSEvent.pressedMouseButtons == 0 else { return }
+        self.needsPostDragChromeSync = false
+        DispatchQueue.main.async {
+            guard NSEvent.pressedMouseButtons == 0 else {
+                self.needsPostDragChromeSync = true
+                return
+            }
+            for window in NSApp.windows.compactMap({ $0 as? DocumentWindow }) where window.tabbingMode != .disallowed && window.isVisible {
+                window.ensureTabBarVisible()
+                (window.windowController as? DocumentWindowController)?.ensureRedCloseButtonAction()
+            }
+        }
+    }
+    
+    
+    /// Reveals AppKit's native left-side tab close button when a window has only one tab, without attaching KVO to private views.
+    func syncSingleTabCloseButton(allowDeferredRetry: Bool = true) {
+        
+        guard self.tabbingMode != .disallowed, NSEvent.pressedMouseButtons == 0 else { return }
         
         if !self.isSingleTab {
-            if let previous = self.observedSingleTabCloseButton {
-                self.singleTabCloseObservers.removeAll()
-                self.observedSingleTabCloseButton = nil
+            if self.didRevealSingleTabCloseButton {
+                self.didRevealSingleTabCloseButton = false
                 self.isHoveringSingleTab = false
-                previous.alphaValue = 0
+                if let (_, closeButton) = self.nativeSingleTabCloseButton() {
+                    closeButton.alphaValue = 0
+                }
             }
             return
         }
@@ -153,26 +199,7 @@ final class DocumentWindow: NSWindow {
             return
         }
         
-        if self.observedSingleTabCloseButton !== closeButton {
-            self.singleTabCloseObservers.removeAll()
-            self.observedSingleTabCloseButton = closeButton
-            self.singleTabCloseObservers = [
-                closeButton.publisher(for: \.alphaValue, options: .new)
-                    .sink { [weak self, weak closeButton] alpha in
-                        guard let self, let closeButton, self.isSingleTab else { return }
-                        let targetAlpha: CGFloat = self.isHoveringSingleTab ? 1.0 : 0.75
-                        if alpha < 0.7 {
-                            closeButton.alphaValue = targetAlpha
-                        }
-                    },
-                closeButton.publisher(for: \.isHidden, options: .new)
-                    .sink { [weak self, weak closeButton] hidden in
-                        guard let self, let closeButton, self.isSingleTab, hidden else { return }
-                        closeButton.isHidden = false
-                    },
-            ]
-        }
-        
+        self.didRevealSingleTabCloseButton = true
         closeButton.isHidden = false
         closeButton.alphaValue = self.isHoveringSingleTab ? 1.0 : 0.75
     }
@@ -215,7 +242,7 @@ final class DocumentWindow: NSWindow {
     override func moveTabToNewWindow(_ sender: Any?) {
         
         super.moveTabToNewWindow(sender)
-        self.ensureTabBarVisible()
+        self.scheduleTabChromeSync()
         DraftWorkspace.shared.scheduleLayoutSave()
     }
     
@@ -224,38 +251,6 @@ final class DocumentWindow: NSWindow {
     
     
     override func sendEvent(_ event: NSEvent) {
-        
-        if self.tabbingMode != .disallowed, self.isSingleTab {
-            switch event.type {
-                case .mouseMoved, .mouseEntered, .mouseExited:
-                    if let (tabButton, closeButton) = self.nativeSingleTabCloseButton() {
-                        let point = tabButton.convert(event.locationInWindow, from: nil)
-                        let hovering = tabButton.bounds.contains(point)
-                        if self.isHoveringSingleTab != hovering {
-                            self.isHoveringSingleTab = hovering
-                            closeButton.alphaValue = hovering ? 1.0 : 0.75
-                        }
-                    }
-                    
-                case .leftMouseDown:
-                    if let (_, closeButton) = self.nativeSingleTabCloseButton(),
-                       let themeFrame = self.contentView?.superview,
-                       let hitView = themeFrame.hitTest(event.locationInWindow),
-                       hitView === closeButton || hitView.isDescendant(of: closeButton)
-                    {
-                        super.sendEvent(event)
-                        let releaseWindowPoint = self.convertPoint(fromScreen: NSEvent.mouseLocation)
-                        let releaseButtonPoint = closeButton.convert(releaseWindowPoint, from: nil)
-                        if closeButton.bounds.contains(releaseButtonPoint) {
-                            self.closeTabOnly()
-                        }
-                        return
-                    }
-                    
-                default:
-                    break
-            }
-        }
         
         let isContextClick = (event.type == .rightMouseDown)
             || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
@@ -267,7 +262,76 @@ final class DocumentWindow: NSWindow {
             NSMenu.popUpContextMenu(menu, with: event, for: anchorView)
             return
         }
+        
+        if self.tabbingMode != .disallowed {
+            switch event.type {
+                case .mouseMoved, .mouseEntered, .mouseExited:
+                    if self.isSingleTab,
+                       NSEvent.pressedMouseButtons == 0,
+                       event.locationInWindow.y >= self.contentLayoutRect.maxY - 48,
+                       let (tabButton, closeButton) = self.nativeSingleTabCloseButton()
+                    {
+                        let point = tabButton.convert(event.locationInWindow, from: nil)
+                        let hovering = tabButton.bounds.contains(point)
+                        self.isHoveringSingleTab = hovering
+                        closeButton.isHidden = false
+                        closeButton.alphaValue = hovering ? 1.0 : 0.75
+                    } else if self.isHoveringSingleTab, self.isSingleTab, NSEvent.pressedMouseButtons == 0 {
+                        self.isHoveringSingleTab = false
+                        if let (_, closeButton) = self.nativeSingleTabCloseButton() {
+                            closeButton.isHidden = false
+                            closeButton.alphaValue = 0.75
+                        }
+                    }
+                    
+                case .leftMouseDown:
+                    let clickedSingleClose = self.isSingleTab
+                        && event.locationInWindow.y >= self.contentLayoutRect.maxY - 48
+                        && self.isEventInsideSingleTabCloseButton(event)
+                    let downScreenPoint = NSEvent.mouseLocation
+                    super.sendEvent(event)
+                    if clickedSingleClose,
+                       self.isSingleTab,
+                       NSEvent.pressedMouseButtons == 0,
+                       let (_, closeButton) = self.nativeSingleTabCloseButton()
+                    {
+                        let upScreenPoint = NSEvent.mouseLocation
+                        let moved = hypot(upScreenPoint.x - downScreenPoint.x, upScreenPoint.y - downScreenPoint.y)
+                        let releaseWindowPoint = self.convertPoint(fromScreen: upScreenPoint)
+                        let releaseButtonPoint = closeButton.convert(releaseWindowPoint, from: nil)
+                        if moved < 4, closeButton.bounds.contains(releaseButtonPoint) {
+                            self.closeTabOnly()
+                        }
+                    }
+                    if Self.needsPostDragChromeSync || self.isSingleTab {
+                        Self.flushPostDragChromeSyncIfIdle()
+                    }
+                    return
+                    
+                case .leftMouseUp:
+                    super.sendEvent(event)
+                    if Self.needsPostDragChromeSync || self.isSingleTab {
+                        Self.flushPostDragChromeSyncIfIdle()
+                    }
+                    return
+                    
+                default:
+                    break
+            }
+        }
+        
         super.sendEvent(event)
+    }
+    
+    
+    private func isEventInsideSingleTabCloseButton(_ event: NSEvent) -> Bool {
+        
+        guard
+            let (_, closeButton) = self.nativeSingleTabCloseButton(),
+            let themeFrame = self.contentView?.superview,
+            let hitView = themeFrame.hitTest(event.locationInWindow)
+        else { return false }
+        return hitView === closeButton || hitView.isDescendant(of: closeButton)
     }
     
     

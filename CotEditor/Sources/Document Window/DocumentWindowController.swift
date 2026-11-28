@@ -302,6 +302,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         
         self.saveWindowFrame()
         if !self.isDirectoryDocument {
+            (self.window as? DocumentWindow)?.scheduleTabChromeSync()
             DraftWorkspace.shared.scheduleLayoutSave()
         }
     }
@@ -320,8 +321,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         
         guard !self.isDirectoryDocument else { return }
         
-        (self.window as? DocumentWindow)?.ensureTabBarVisible()
-        self.ensureRedCloseButtonAction()
+        (self.window as? DocumentWindow)?.scheduleTabChromeSync()
         DraftWorkspace.shared.scheduleLayoutSave()
     }
     
@@ -367,8 +367,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         
         guard !self.isDirectoryDocument else { return }
         
-        (self.window as? DocumentWindow)?.ensureTabBarVisible()
-        self.ensureRedCloseButtonAction()
+        (self.window as? DocumentWindow)?.scheduleTabChromeSync()
     }
     
     
@@ -452,13 +451,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     /// Ensures native tab chrome and the red close button quit action remain wired.
     func ensureWindowChromeConsistent() {
 
-        (self.window as? DocumentWindow)?.ensureTabBarVisible()
-        self.ensureRedCloseButtonAction()
+        (self.window as? DocumentWindow)?.scheduleTabChromeSync()
     }
 
 
     /// Ensures clicking the red close widget backs up the workspace and quits the app.
-    private func ensureRedCloseButtonAction() {
+    func ensureRedCloseButtonAction() {
         
         guard
             let window = self.window as? DocumentWindow,
@@ -474,24 +472,23 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     private func observeTabGroup(_ tabGroup: NSWindowTabGroup?) {
         
         self.tabGroupStateObservers.removeAll()
-        (self.window as? DocumentWindow)?.syncSingleTabCloseButton()
+        (self.window as? DocumentWindow)?.scheduleTabChromeSync()
         guard let tabGroup else { return }
         
         self.tabGroupStateObservers = [
             tabGroup.publisher(for: \.windows, options: .new)
                 .sink { [weak self] windows in
                     guard let self else { return }
-                    (self.window as? DocumentWindow)?.ensureTabBarVisible()
-                    self.ensureRedCloseButtonAction()
+                    (self.window as? DocumentWindow)?.scheduleTabChromeSync()
                     for sibling in windows {
-                        (sibling as? DocumentWindow)?.syncSingleTabCloseButton()
+                        (sibling as? DocumentWindow)?.scheduleTabChromeSync()
                     }
                     DraftWorkspace.shared.scheduleLayoutSave()
                 },
             tabGroup.publisher(for: \.selectedWindow, options: .new)
                 .sink { [weak self] _ in
                     guard let self else { return }
-                    (self.window as? DocumentWindow)?.ensureTabBarVisible()
+                    (self.window as? DocumentWindow)?.scheduleTabChromeSync()
                     DraftWorkspace.shared.scheduleLayoutSave()
                 },
         ]
