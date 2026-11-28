@@ -24,6 +24,7 @@
 //
 
 import AppKit
+import Combine
 import Defaults
 import Shortcut
 import ControlUI
@@ -57,6 +58,14 @@ final class DocumentWindow: NSWindow {
             self.applyBackgroundOpacity()
         }
     }
+    
+    
+    // MARK: Private Properties
+    
+    private var isPerformingTabClose = false
+    private var isHoveringSingleTab = false
+    private weak var observedSingleTabCloseButton: NSButton?
+    private var singleTabCloseObservers: Set<AnyCancellable> = []
     
     
     // MARK: Public Methods
@@ -112,18 +121,78 @@ final class DocumentWindow: NSWindow {
     /// Ensures the native tab bar stays visible whenever this window is in a tab group.
     func ensureTabBarVisible() {
         
-        guard
-            self.tabbingMode != .disallowed,
-            let tabGroup = self.tabGroup,
-            !tabGroup.isTabBarVisible
-        else { return }
+        guard self.tabbingMode != .disallowed else { return }
+        if let tabGroup = self.tabGroup, !tabGroup.isTabBarVisible {
+            super.toggleTabBar(nil)
+        }
+        self.syncSingleTabCloseButton()
+    }
+    
+    
+    /// Reveals AppKit's native left-side tab close button when a window has only one tab, and hands it back to AppKit for multi-tab groups.
+    func syncSingleTabCloseButton(allowDeferredRetry: Bool = true) {
         
-        super.toggleTabBar(nil)
+        guard self.tabbingMode != .disallowed else { return }
+        
+        if !self.isSingleTab {
+            if let previous = self.observedSingleTabCloseButton {
+                self.singleTabCloseObservers.removeAll()
+                self.observedSingleTabCloseButton = nil
+                self.isHoveringSingleTab = false
+                previous.alphaValue = 0
+            }
+            return
+        }
+        
+        guard let (_, closeButton) = self.nativeSingleTabCloseButton() else {
+            if allowDeferredRetry {
+                DispatchQueue.main.async { [weak self] in
+                    self?.syncSingleTabCloseButton(allowDeferredRetry: false)
+                }
+            }
+            return
+        }
+        
+        if self.observedSingleTabCloseButton !== closeButton {
+            self.singleTabCloseObservers.removeAll()
+            self.observedSingleTabCloseButton = closeButton
+            self.singleTabCloseObservers = [
+                closeButton.publisher(for: \.alphaValue, options: .new)
+                    .sink { [weak self, weak closeButton] alpha in
+                        guard let self, let closeButton, self.isSingleTab else { return }
+                        let targetAlpha: CGFloat = self.isHoveringSingleTab ? 1.0 : 0.75
+                        if alpha < 0.7 {
+                            closeButton.alphaValue = targetAlpha
+                        }
+                    },
+                closeButton.publisher(for: \.isHidden, options: .new)
+                    .sink { [weak self, weak closeButton] hidden in
+                        guard let self, let closeButton, self.isSingleTab, hidden else { return }
+                        closeButton.isHidden = false
+                    },
+            ]
+        }
+        
+        closeButton.isHidden = false
+        closeButton.alphaValue = self.isHoveringSingleTab ? 1.0 : 0.75
+    }
+    
+    
+    /// Closes only this tab (never terminating the whole application).
+    func closeTabOnly() {
+        
+        if self.delegate?.windowShouldClose?(self) ?? true {
+            self.close()
+        }
     }
     
     
     @objc func closeWindowButtonClicked(_ sender: Any?) {
         
+        if self.isPerformingTabClose {
+            self.closeTabOnly()
+            return
+        }
         NSApp.terminate(sender)
     }
     
@@ -137,6 +206,8 @@ final class DocumentWindow: NSWindow {
             NSApp.terminate(sender)
             return
         }
+        self.isPerformingTabClose = true
+        defer { self.isPerformingTabClose = false }
         super.performClose(sender)
     }
     
@@ -153,6 +224,38 @@ final class DocumentWindow: NSWindow {
     
     
     override func sendEvent(_ event: NSEvent) {
+        
+        if self.tabbingMode != .disallowed, self.isSingleTab {
+            switch event.type {
+                case .mouseMoved, .mouseEntered, .mouseExited:
+                    if let (tabButton, closeButton) = self.nativeSingleTabCloseButton() {
+                        let point = tabButton.convert(event.locationInWindow, from: nil)
+                        let hovering = tabButton.bounds.contains(point)
+                        if self.isHoveringSingleTab != hovering {
+                            self.isHoveringSingleTab = hovering
+                            closeButton.alphaValue = hovering ? 1.0 : 0.75
+                        }
+                    }
+                    
+                case .leftMouseDown:
+                    if let (_, closeButton) = self.nativeSingleTabCloseButton(),
+                       let themeFrame = self.contentView?.superview,
+                       let hitView = themeFrame.hitTest(event.locationInWindow),
+                       hitView === closeButton || hitView.isDescendant(of: closeButton)
+                    {
+                        super.sendEvent(event)
+                        let releaseWindowPoint = self.convertPoint(fromScreen: NSEvent.mouseLocation)
+                        let releaseButtonPoint = closeButton.convert(releaseWindowPoint, from: nil)
+                        if closeButton.bounds.contains(releaseButtonPoint) {
+                            self.closeTabOnly()
+                        }
+                        return
+                    }
+                    
+                default:
+                    break
+            }
+        }
         
         let isContextClick = (event.type == .rightMouseDown)
             || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
@@ -201,6 +304,36 @@ final class DocumentWindow: NSWindow {
         
         get { self.level == .floating }
         set { self.level = newValue ? .floating : .normal }
+    }
+    
+    
+    private var isSingleTab: Bool {
+        
+        (self.tabGroup?.windows.count ?? 1) <= 1
+    }
+    
+    
+    /// Locates AppKit's native left-side tab close button inside the single-tab `NSTabButton`.
+    func nativeSingleTabCloseButton() -> (tabButton: NSView, closeButton: NSButton)? {
+        
+        guard let themeFrame = self.contentView?.superview else { return nil }
+        let closeSelector = NSSelectorFromString("_closeButtonClicked:")
+        func find(in view: NSView, insideTabButton tabButton: NSView?) -> (NSView, NSButton)? {
+            let currentTab = (NSStringFromClass(type(of: view)) == "NSTabButton") ? view : tabButton
+            if let currentTab,
+               let button = view as? NSButton,
+               button.action == closeSelector
+            {
+                return (currentTab, button)
+            }
+            for subview in view.subviews {
+                if let found = find(in: subview, insideTabButton: currentTab) {
+                    return found
+                }
+            }
+            return nil
+        }
+        return find(in: themeFrame, insideTabButton: nil)
     }
     
     

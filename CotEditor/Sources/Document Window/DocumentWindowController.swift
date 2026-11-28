@@ -78,10 +78,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     private let windowAutosaveName: NSWindow.FrameAutosaveName
     private var needsManualOnAppear = false
     private var uniqueDirectory: String?
-    private var isTabDocumentEdited = false
     
     private lazy var editedIndicator: NSView = NSHostingView(rootView: EditedIndicator())
-    private lazy var singleTabAccessoryView = SingleTabAccessoryView(target: self, action: #selector(closeCurrentTab(_:)))
     
     private var opacityObserver: AnyCancellable?
     private var appearanceModeObserver: AnyCancellable?
@@ -197,7 +195,6 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         
         if !self.isDirectoryDocument {
             self.ensureRedCloseButtonAction()
-            self.updateTabAccessoryView()
             self.tabGroupObserver = window.publisher(for: \.tabGroup, options: .initial)
                 .sink { [weak self] tabGroup in
                     self?.observeTabGroup(tabGroup)
@@ -213,7 +210,6 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         if !self.isDirectoryDocument {
             (self.window as? DocumentWindow)?.ensureTabBarVisible()
             self.ensureRedCloseButtonAction()
-            self.updateTabAccessoryView()
         }
     }
     
@@ -245,8 +241,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     
     override func setDocumentEdited(_ dirtyFlag: Bool) {
         
-        self.isTabDocumentEdited = dirtyFlag
-        self.updateTabAccessoryView()
+        self.window?.tab.accessoryView = dirtyFlag ? self.editedIndicator : nil
         
         super.setDocumentEdited(self.isWhitePaper ? false : dirtyFlag)
     }
@@ -459,42 +454,6 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
 
         (self.window as? DocumentWindow)?.ensureTabBarVisible()
         self.ensureRedCloseButtonAction()
-        self.updateTabAccessoryView()
-    }
-
-
-    /// Shows an explicit tab close button when a window has only one tab (since the red window close widget quits the app).
-    private func updateTabAccessoryView() {
-
-        guard let window = self.window else { return }
-
-        if self.isDirectoryDocument {
-            let target: NSView? = self.isTabDocumentEdited ? self.editedIndicator : nil
-            if window.tab.accessoryView !== target {
-                window.tab.accessoryView = target
-            }
-            return
-        }
-
-        let isSingleTab = (window.tabGroup?.windows.count ?? 1) <= 1
-        if isSingleTab {
-            self.singleTabAccessoryView.isEdited = self.isTabDocumentEdited
-            if window.tab.accessoryView !== self.singleTabAccessoryView {
-                window.tab.accessoryView = self.singleTabAccessoryView
-            }
-        } else {
-            let target: NSView? = self.isTabDocumentEdited ? self.editedIndicator : nil
-            if window.tab.accessoryView !== target {
-                window.tab.accessoryView = target
-            }
-        }
-    }
-
-
-    /// Closes only the current tab without terminating the whole application.
-    @objc private func closeCurrentTab(_ sender: Any?) {
-
-        self.window?.performClose(nil)
     }
 
 
@@ -515,7 +474,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     private func observeTabGroup(_ tabGroup: NSWindowTabGroup?) {
         
         self.tabGroupStateObservers.removeAll()
-        self.updateTabAccessoryView()
+        (self.window as? DocumentWindow)?.syncSingleTabCloseButton()
         guard let tabGroup else { return }
         
         self.tabGroupStateObservers = [
@@ -524,9 +483,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
                     guard let self else { return }
                     (self.window as? DocumentWindow)?.ensureTabBarVisible()
                     self.ensureRedCloseButtonAction()
-                    self.updateTabAccessoryView()
                     for sibling in windows {
-                        (sibling.windowController as? DocumentWindowController)?.updateTabAccessoryView()
+                        (sibling as? DocumentWindow)?.syncSingleTabCloseButton()
                     }
                     DraftWorkspace.shared.scheduleLayoutSave()
                 },
@@ -534,7 +492,6 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
                 .sink { [weak self] _ in
                     guard let self else { return }
                     (self.window as? DocumentWindow)?.ensureTabBarVisible()
-                    self.updateTabAccessoryView()
                     DraftWorkspace.shared.scheduleLayoutSave()
                 },
         ]
@@ -1277,149 +1234,5 @@ private struct EditedIndicator: View {
             .help(.init("Document has unsaved changes",
                         table: "Document",
                         comment: "tooltip for the “edited” indicator in the window tab"))
-    }
-}
-
-
-private final class SingleTabAccessoryView: NSStackView {
-
-    var isEdited = false {
-
-        didSet {
-            self.editedDot.isHidden = !isEdited
-            self.invalidateIntrinsicContentSize()
-        }
-    }
-
-    private let editedDot: NSView
-    private let closeButton: SingleTabCloseButton
-
-    init(target: AnyObject, action: Selector) {
-
-        let dot = NSView(frame: NSRect(x: 0, y: 0, width: 5, height: 5))
-        dot.wantsLayer = true
-        dot.layer?.cornerRadius = 2.5
-        dot.layer?.backgroundColor = NSColor.tertiaryLabelColor.cgColor
-        dot.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            dot.widthAnchor.constraint(equalToConstant: 5),
-            dot.heightAnchor.constraint(equalToConstant: 5),
-        ])
-        dot.isHidden = true
-        dot.toolTip = String(localized: "Document has unsaved changes",
-                             table: "Document",
-                             comment: "tooltip for the “edited” indicator in the window tab")
-        self.editedDot = dot
-
-        let button = SingleTabCloseButton(target: target, action: action)
-        self.closeButton = button
-
-        super.init(frame: .zero)
-
-        self.orientation = .horizontal
-        self.alignment = .centerY
-        self.spacing = 4
-        self.edgeInsets = NSEdgeInsets(top: 0, left: 2, bottom: 0, right: 2)
-        self.addArrangedSubview(dot)
-        self.addArrangedSubview(button)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-
-        super.viewDidChangeEffectiveAppearance()
-        self.editedDot.layer?.backgroundColor = NSColor.tertiaryLabelColor.cgColor
-    }
-}
-
-
-private final class SingleTabCloseButton: NSButton {
-
-    private var isHovered = false {
-
-        didSet {
-            guard isHovered != oldValue else { return }
-            self.updateAppearance()
-        }
-    }
-
-    init(target: AnyObject, action: Selector) {
-
-        super.init(frame: NSRect(x: 0, y: 0, width: 16, height: 16))
-
-        let config = NSImage.SymbolConfiguration(pointSize: 9.5, weight: .semibold)
-        self.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: String(localized: "Close Tab", table: "Fork"))?
-            .withSymbolConfiguration(config)
-        self.imagePosition = .imageOnly
-        self.isBordered = false
-        self.bezelStyle = .regularSquare
-        self.wantsLayer = true
-        self.layer?.cornerRadius = 8
-        self.target = target
-        self.action = action
-        self.toolTip = String(localized: "Close Tab", table: "Fork")
-        self.setAccessibilityLabel(String(localized: "Close Tab", table: "Fork"))
-        self.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            self.widthAnchor.constraint(equalToConstant: 16),
-            self.heightAnchor.constraint(equalToConstant: 16),
-        ])
-        self.updateAppearance()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override var intrinsicContentSize: NSSize {
-
-        NSSize(width: 16, height: 16)
-    }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
-
-        true
-    }
-
-    override func updateTrackingAreas() {
-
-        super.updateTrackingAreas()
-        self.trackingAreas.forEach(self.removeTrackingArea)
-        self.addTrackingArea(NSTrackingArea(
-            rect: self.bounds,
-            options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
-            owner: self
-        ))
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-
-        self.isHovered = true
-    }
-
-    override func mouseExited(with event: NSEvent) {
-
-        self.isHovered = false
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-
-        super.viewDidChangeEffectiveAppearance()
-        self.updateAppearance()
-    }
-
-    private func updateAppearance() {
-
-        self.contentTintColor = self.isHovered ? .labelColor : .secondaryLabelColor
-        self.layer?.backgroundColor = self.isHovered
-            ? NSColor.labelColor.withAlphaComponent(0.12).cgColor
-            : NSColor.clear.cgColor
     }
 }

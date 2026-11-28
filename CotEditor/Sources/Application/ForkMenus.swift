@@ -293,7 +293,7 @@ import CustomizationCore
     @objc private func closeTab(_ sender: NSMenuItem) {
 
         guard let window = (sender.representedObject as? TabMenuContext)?.window else { return }
-        window.performClose(nil)
+        window.closeTabOnly()
     }
 
     @objc private func closeOtherTabs(_ sender: NSMenuItem) {

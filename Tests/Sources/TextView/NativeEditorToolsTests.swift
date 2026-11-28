@@ -355,7 +355,7 @@ import Testing
         #expect(window.frame.width == 820)
     }
 
-    @Test func singleTabShowsCloseButtonAndHidesItWhenMultipleTabsExist() throws {
+    @Test func singleTabRevealsNativeLeftCloseButtonAndPerformCloseDoesNotQuit() async throws {
 
         let first = Document()
         first.makeWindowControllers()
@@ -364,29 +364,33 @@ import Testing
         let firstWindow = try #require(first.windowController?.window as? DocumentWindow)
         firstWindow.orderFront(nil)
         firstWindow.ensureTabBarVisible()
+        try await Task.sleep(for: .milliseconds(100))
+        firstWindow.syncSingleTabCloseButton()
 
-        func findCloseButton(in view: NSView?) -> NSButton? {
-            guard let view else { return nil }
-            if let button = view as? NSButton { return button }
-            for subview in view.subviews {
-                if let found = findCloseButton(in: subview) { return found }
-            }
-            return nil
-        }
+        // No extra close button after the title in tab.accessoryView.
+        #expect(firstWindow.tab.accessoryView == nil)
 
-        let singleButton = try #require(findCloseButton(in: firstWindow.tab.accessoryView))
-        #expect(singleButton.toolTip == String(localized: "Close Tab", table: "Fork"))
+        let nativeClose = try #require(firstWindow.nativeSingleTabCloseButton())
+        #expect(!nativeClose.closeButton.isHidden)
+        #expect(nativeClose.closeButton.alphaValue >= 0.7)
+        #expect(nativeClose.closeButton.frame.minX < 20)
 
         let second = Document()
         second.makeWindowControllers()
         defer { second.close() }
         let secondWindow = try #require(second.windowController?.window as? DocumentWindow)
         firstWindow.addTabbedWindow(secondWindow, ordered: .above)
+        try await Task.sleep(for: .milliseconds(50))
 
-        #expect(findCloseButton(in: firstWindow.tab.accessoryView) == nil)
-        #expect(findCloseButton(in: secondWindow.tab.accessoryView) == nil)
+        // PerformClose (Cmd-W) on a tab closes only that tab and must not terminate the app.
+        let closeMenuItem = NSMenuItem(title: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        secondWindow.performClose(closeMenuItem)
+        #expect(!DraftWorkspace.shared.isTerminating)
+        #expect(!secondWindow.isVisible)
 
-        second.close()
-        #expect(findCloseButton(in: firstWindow.tab.accessoryView) != nil)
+        try await Task.sleep(for: .milliseconds(50))
+        firstWindow.syncSingleTabCloseButton()
+        let restoredNativeClose = try #require(firstWindow.nativeSingleTabCloseButton())
+        #expect(restoredNativeClose.closeButton.alphaValue >= 0.7)
     }
 }
